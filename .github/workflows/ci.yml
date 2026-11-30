@@ -40,7 +40,7 @@ jobs:
           fetch-depth: 0
 
       # go-version-file honours go.mod's toolchain directive (a patched Go).
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true # zizmor: ignore[cache-poisoning] these jobs only check; nothing they build is shipped
@@ -83,7 +83,7 @@ jobs:
 
       # Only to build actionlint; go install checks the module against the
       # Go checksum database.
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
@@ -98,7 +98,7 @@ jobs:
       # Installs zizmor from a hash-pinned wheel. Online audits (impostor
       # commits, known-vulnerable actions) use the read-only job token.
       # Findings become annotations; nothing is uploaded to code scanning.
-      - uses: zizmorcore/zizmor-action@45d7276c9ca790aabd705e31ca99c6185c3e76dd # v0.8.1
+      - uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
         with:
           version: ${{ env.ZIZMOR_VERSION }}
           advanced-security: false
@@ -128,7 +128,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true # zizmor: ignore[cache-poisoning] these jobs only check; nothing they build is shipped
@@ -181,7 +181,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true # zizmor: ignore[cache-poisoning] these jobs only check; nothing they build is shipped
@@ -215,7 +215,7 @@ jobs:
           # Full history and tags, so git describe can name the release.
           fetch-depth: 0
 
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true # zizmor: ignore[cache-poisoning] these jobs only check; nothing they build is shipped
@@ -247,7 +247,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           # No cache: shipped packages are built from scratch, so a poisoned
@@ -286,7 +286,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           # No cache: shipped packages are built from scratch, so a poisoned
