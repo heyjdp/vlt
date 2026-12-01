@@ -71,7 +71,7 @@ Three independent verifications of the first version:
 - **Tests and tooling.** `make check`, `-race -count=5` clean. Ten mutations survived the branch's tests (the exclusive write of the staged key, `holdsLock` ignoring the token, the order of the last steps, the marker written for a key still X25519, `openWithoutKeyFile`'s format test, a missing `vlt.age` on resume, and others); its scratch tests killed them and are in `upgrade_internal_test.go`, adapted to each design since, with an upgrade over SFTP, nested vaults and junk files, cancel, and `ChangePassphrase` and `CopyTo` after an upgrade. `hasFormatMarker`, used only by tests, moved to `export_test.go`. Mutations that only drop a `Zero` call are not visible through the API and were left.
 - **Documentation.** The lock-file history (every release has it), the size cost (about 1.5 KB per secret, the ML-KEM-768 encapsulation), format 3 in [[Scrypt Cost Model]], the upgrade in the state diagram, and failure wording.
 
-A second round of code and tests reviews, of the second version, found that keeping the old key wasn't enough while the upgrade resumed from `vlt.migrating.age`:
+A second round of code, tests and documentation reviews, of the second version, found that keeping the old key wasn't enough while the upgrade resumed from `vlt.migrating.age`:
 - a second upgrade could replace a finished one and lose its key;
 - an older copy's passphrase change, or a damaged `vlt.retired.age`, could keep the vault from opening;
 - a resume rewrote secrets without the lock;

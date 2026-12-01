@@ -78,7 +78,7 @@ xychart-beta
     line [0.75, 0.75, 0.76, 0.76, 0.77, 0.77]
 ```
 
-<span style="color:#e5484d">■</span> format 1 (before F01) $(n+1)\,t_s$ · <span style="color:#30a46c">■</span> format 2 or 3 (current) $t_s + n\,t_x$
+<span style="color:#e5484d">■</span> format 1 (before F01) $(n+1)\,t_s$ · <span style="color:#30a46c">■</span> format 2 or 3 $t_s + n\,t_x$
 
 > [!note] Security isn't weakened
 > An attacker with the vault directory still has to break one scrypt derivation (on `vlt.age`) per passphrase guess, which is exactly the cost they face today. The per-file scrypt adds no security, because every file uses the same passphrase. See [[Passphrase Strength]].
