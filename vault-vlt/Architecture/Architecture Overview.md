@@ -62,7 +62,7 @@ stateDiagram-v2
     Creating --> Unlocked: confirmed, vault created
     Locked --> Unlocking: passphrase submitted
     Unlocking --> Locked: wrong passphrase / I/O error
-    Unlocking --> Unlocked: vault key unwrapped (or migrated), lock taken (failure logged), format-2 key upgraded if the lock is held
+    Unlocking --> Unlocked: vault key unwrapped (or migrated), lock taken (failure logged), format-2 key upgraded if the lock is held (failure logged)
     Unlocking --> Asking: vlt.lock held by another copy
     Creating --> Asking: vlt.lock held by another copy
     Asking --> Unlocked: Open Anyway

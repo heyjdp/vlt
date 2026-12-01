@@ -9,11 +9,11 @@ The folder that holds a person's encrypted secrets and their vault key, on this 
 _Avoid_: database, store (in user-facing text), repository
 
 **Vault key**:
-The random key every secret is encrypted to; it is itself encrypted to the passphrase. It is post-quantum: a copy of the vault taken today is meant to stay unreadable to a future quantum computer. Format-2 vaults (vlt 0.1 to 0.3) have an X25519 one, which is not, until their format upgrade.
+The random key every secret is encrypted to; it is itself encrypted to the passphrase. It is post-quantum: a copy of the vault taken today is meant to stay unreadable to a future quantum computer. Format-2 vaults (vlt 0.1 to 0.3) have an X25519 one, which is not, until their format upgrade. After the upgrade the old key is kept, protected by the new one, so that secrets still encrypted to it stay readable.
 _Avoid_: identity, master key
 
 **Format upgrade**:
-Rewriting an older vault, once, when it is unlocked, into the current format; also called a migration. The upgrade to format 3 gives the vault a post-quantum vault key; it waits while the vault is open elsewhere.
+Rewriting an older vault, once, when it is unlocked, into the current format. A format-1 vault (secrets encrypted directly to the passphrase) is migrated: it gets a vault key, and a migration that fails stops the unlock. A format-2 vault is upgraded: it gets a post-quantum vault key, which replaces the old one before any secret is rewritten, so an upgrade that stops or fails leaves every secret readable and is made again at a later unlock. The upgrade waits while the vault is open elsewhere.
 _Avoid_: conversion, update (that is a new version of vlt)
 
 **Passphrase**:

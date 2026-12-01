@@ -45,7 +45,7 @@ Let
 
 In format 1 the save cost landed **on the UI goroutine**, because `onSave` → `SecretList.Refresh` ran synchronously. This was fixed in [[F10 Keep vault IO off the UI goroutine]]: saves run in the background and update one row without re-listing.
 
-### Formats 2 and 3, current (scrypt wraps one vault key)
+### Formats 2 and 3 (scrypt wraps one vault key)
 
 | Operation | Cost |
 |---|---|

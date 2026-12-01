@@ -46,7 +46,12 @@ sequenceDiagram
         end
         S->>S: take vlt.lock
         opt format-2 vault (X25519 key), lock taken
-            S->>S: upgrade to a post-quantum key (1× scrypt, every secret rewritten, once)
+            S->>S: claim (vlt.migrating.age), keep old key (vlt.retired.age)
+            S->>S: commit: replace vlt.age with a post-quantum key (1× scrypt, once)
+            S->>S: vlt.json rewrite=true, remove claim
+        end
+        opt secrets left to rewrite, lock taken
+            S->>S: re-encrypt secrets on the old key, clear rewrite
         end
     end
     alt vlt.lock held by another copy (OpenElsewhere)
@@ -65,7 +70,7 @@ sequenceDiagram
     S--)A: fyne.Do(update list)
 ```
 
-Since [[F01 Scrypt-wrapped identity]], unlock costs exactly one scrypt (measured by `TestOpen_RunsExactlyOneScrypt`), and listing is fast. See [[Scrypt Cost Model]]. Upgrading a format-2 vault to a post-quantum key costs one more scrypt, once, and waits while the vault is open elsewhere ([[F54 Post-quantum vault key]]).
+Since [[F01 Scrypt-wrapped identity]], unlock costs exactly one scrypt (measured by `TestOpen_RunsExactlyOneScrypt`), and listing is fast. See [[Scrypt Cost Model]]. Upgrading a format-2 vault to a post-quantum key costs one more scrypt, once, and waits while the vault is open elsewhere. It commits the new key before rewriting any secret, so an upgrade that stops or fails leaves every secret readable; a later unlock that holds the lock upgrades again or finishes the rewrite. Only a cancelled unlock fails ([[F54 Post-quantum vault key]]).
 
 > [!success] Off the UI thread since F10
 > The unlock and create screens show a progress bar while scrypt runs. After unlock, all vault work uses a runner bound to the session context, so locking cancels it and drops late results. See [[F10 Keep vault IO off the UI goroutine]].
