@@ -9,7 +9,7 @@ The folder that holds a person's encrypted secrets and their vault key, on this 
 _Avoid_: database, store (in user-facing text), repository
 
 **Vault key**:
-The random key every secret is encrypted to; it is itself encrypted to the passphrase. It is post-quantum: a copy of the vault taken today can't be read later by a quantum computer. Vaults from before format 3 have one that is not, until their format upgrade.
+The random key every secret is encrypted to; it is itself encrypted to the passphrase. It is post-quantum: a copy of the vault taken today is meant to stay unreadable to a future quantum computer. Format-2 vaults (vlt 0.1 to 0.3) have an X25519 one, which is not, until their format upgrade.
 _Avoid_: identity, master key
 
 **Format upgrade**:

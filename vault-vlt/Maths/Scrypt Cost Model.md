@@ -33,7 +33,7 @@ Let
 
 - $n$ = number of secrets in the vault
 - $t_s$ = time for one scrypt derivation ($\approx 0.5$–$1\,\text{s}$ on an Apple M-series; the store tests take 1–3 s each)
-- $t_x$ = time for an X25519 unwrap plus ChaCha20-Poly1305 of a small payload ($\sim 10^{-4}\,\text{s}$)
+- $t_x$ = time to unwrap the file key (X25519, or ML-KEM-768 + X25519 since [[F54 Post-quantum vault key]]) plus ChaCha20-Poly1305 of a small payload ($\sim 10^{-4}\,\text{s}$)
 
 ### Format 1, before F01 (one scrypt per file)
 
@@ -45,7 +45,7 @@ Let
 
 In format 1 the save cost landed **on the UI goroutine**, because `onSave` → `SecretList.Refresh` ran synchronously. This was fixed in [[F10 Keep vault IO off the UI goroutine]]: saves run in the background and update one row without re-listing.
 
-### Format 2, current (scrypt wraps one X25519 key)
+### Formats 2 and 3, current (scrypt wraps one vault key)
 
 | Operation | Cost |
 |---|---|
@@ -62,7 +62,7 @@ $$
 
 ## Worked numbers ($t_s = 0.75\,\text{s}$, $t_x = 0.1\,\text{ms}$)
 
-| $n$ | Unlock, format 1 | Unlock, format 2 | Save, format 1 (UI frozen before F10) |
+| $n$ | Unlock, format 1 | Unlock, format 2 or 3 | Save, format 1 (UI frozen before F10) |
 |---:|---:|---:|---:|
 | 10 | 8.3 s | 0.75 s | 8.3 s |
 | 50 | 38 s | 0.76 s | 38 s |
@@ -78,7 +78,7 @@ xychart-beta
     line [0.75, 0.75, 0.76, 0.76, 0.77, 0.77]
 ```
 
-<span style="color:#e5484d">■</span> format 1 (before F01) $(n+1)\,t_s$ · <span style="color:#30a46c">■</span> format 2 (current) $t_s + n\,t_x$
+<span style="color:#e5484d">■</span> format 1 (before F01) $(n+1)\,t_s$ · <span style="color:#30a46c">■</span> format 2 or 3 (current) $t_s + n\,t_x$
 
 > [!note] Security isn't weakened
 > An attacker with the vault directory still has to break one scrypt derivation (on `vlt.age`) per passphrase guess, which is exactly the cost they face today. The per-file scrypt adds no security, because every file uses the same passphrase. See [[Passphrase Strength]].

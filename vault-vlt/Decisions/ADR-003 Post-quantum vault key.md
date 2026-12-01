@@ -29,7 +29,7 @@ For vlt:
 ## Options
 | Option | Pros | Cons |
 |---|---|---|
-| **A. Hybrid ML-KEM-768 + X25519 vault key; upgrade old vaults on unlock** | age's own recommended key; holds as long as either half holds; the library already has it; the migration machinery exists (format 1 → 2) | Every secret rewritten once per vault; vlt 0.3 can't open an upgraded vault; about 1 KB more per secret file |
+| **A. Hybrid ML-KEM-768 + X25519 vault key; upgrade old vaults on unlock** | age's own recommended key; holds as long as either half holds; the library already has it; the migration machinery exists (format 1 → 2) | Every secret rewritten once per vault; vlt 0.3 can't open an upgraded vault; about 1.5 KB more per secret file (the ML-KEM-768 encapsulation) |
 | B. Hybrid key for new vaults only | No migration | Existing vaults stay exposed, the case that matters most |
 | C. Wait | No work | age's tool will refuse X25519 keys later; the files being copied now are what the attack needs |
 | D. Pure ML-KEM | — | age offers only the hybrid, and the hybrid loses nothing if ML-KEM falls |
@@ -47,7 +47,7 @@ For vlt:
 - vlt 0.3 and earlier refuse a format-3 vault as newer than they support. During an interrupted upgrade they fail to read the post-quantum key in `vlt.migrating.age`, and change nothing.
 - Copies of a vault taken before its upgrade stay readable to a future quantum attacker; only changing the secrets themselves helps with those.
 - A move to another folder that vlt 0.3 left unfinished can't be finished after the upgrade (its files are encrypted to the old key); the folder has to be deleted and the move repeated.
-- Copies of vlt older than 0.2 take no lock, so the upgrade can't see them. vlt has never been released without the lock file, so no such copy should exist.
+- Builds from before 0.1.0 took no lock, so the upgrade can't see them. Every release of vlt has the lock file, so no such copy should exist.
 
 ## Related
 - [[ADR-001 Scrypt-wrapped X25519 identity]]

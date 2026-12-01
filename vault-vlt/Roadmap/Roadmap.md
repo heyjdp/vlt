@@ -9,7 +9,7 @@ source: "[[2026-10-27 Code Review]]"
 
 # Roadmap
 
-The fix plan from the [[2026-10-27 Code Review]], in five phases, plus a sixth release phase, a seventh for vaults on a server, an eighth for updates and TOTP, and a ninth for architecture. Earlier phases unblock or de-risk later ones. Each fix is its own note in `Roadmap/Fixes/`, and its `status` property drives the tracker below.
+The fix plan from the [[2026-10-27 Code Review]], in five phases, plus a sixth release phase, a seventh for vaults on a server, an eighth for updates and TOTP, a ninth for architecture, later phases for audits and deepening, and a fifteenth for the post-quantum vault key. Earlier phases unblock or de-risk later ones. Each fix is its own note in `Roadmap/Fixes/`, and its `status` property drives the tracker below.
 
 > [!important] Why storage goes first
 > [[F01 Scrypt-wrapped identity]] changes the on-disk format. Doing it before anyone has real vaults avoids writing a migration under pressure, and it removes the root cause of two critical findings.

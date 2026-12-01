@@ -36,7 +36,7 @@ flowchart TB
     P -->|"1× scrypt"| U["decrypted vlt.age<br/>[]byte secret key"]
     U -->|"moved, source wiped"| LB["memguard LockedBuffer ✅"]
     LB -->|"string(buf.Bytes())"| S2["string copy<br/>(parse, once)"]
-    S2 --> X["age.HybridIdentity<br/>parsed key on Go heap"]
+    S2 --> X["age.HybridIdentity<br/>(X25519Identity until upgraded)<br/>parsed key on Go heap"]
 
     style LB fill:#2e7d32,color:#fff
     style E fill:#c62828,color:#fff

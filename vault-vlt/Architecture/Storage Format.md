@@ -96,7 +96,7 @@ flowchart LR
   5. `posix-rename@openssh.com` over the target.
 
   Exclusive creates use `hardlink@openssh.com` instead of the rename (or an `O_EXCL` create where the file system cannot link). SFTP cannot fsync a directory, so a server crash can undo the last rename, leaving the previous version, never a partial file.
-- Atomicity is **per file**. Since [[F01 Scrypt-wrapped identity]], passphrase change rewrites only `vlt.age`. Format-1 migration stages the new key in `vlt.migrating.age` (created exclusively), re-encrypts secrets one atomic write at a time, swaps `vlt.age` only after every secret is done, then writes `vlt.json`.
+- Atomicity is **per file**. Since [[F01 Scrypt-wrapped identity]], passphrase change rewrites only `vlt.age`. Migration (from format 1, and the format-2 key upgrade) stages the new key in `vlt.migrating.age` (created exclusively), re-encrypts secrets one atomic write at a time, swaps `vlt.age` only after every secret is done, then writes `vlt.json`.
 
 ## Related
 - [[Architecture Overview]]
