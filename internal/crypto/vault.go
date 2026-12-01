@@ -8,10 +8,11 @@ import (
 	"filippo.io/age"
 )
 
-// Encrypt encrypts plaintext to the vault key's X25519 recipient.
-// It runs no key derivation, so it is cheap enough to call per secret.
+// Encrypt encrypts plaintext to the vault key's recipient: hybrid ML-KEM-768
+// + X25519 for a post-quantum key, X25519 for a legacy one. It runs no key
+// derivation, so it is cheap enough to call per secret.
 func Encrypt(id *Identity, plaintext []byte) ([]byte, error) {
-	recipient, err := id.Recipient()
+	recipient, err := id.recipientOf()
 	if err != nil {
 		return nil, fmt.Errorf("crypto.Encrypt: %w", err)
 	}
@@ -24,7 +25,7 @@ func Encrypt(id *Identity, plaintext []byte) ([]byte, error) {
 
 // Decrypt decrypts ciphertext that was encrypted to the vault key.
 func Decrypt(id *Identity, ciphertext []byte) ([]byte, error) {
-	identity, err := id.x25519()
+	identity, err := id.identity()
 	if err != nil {
 		return nil, fmt.Errorf("crypto.Decrypt: %w", err)
 	}

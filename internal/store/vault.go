@@ -15,13 +15,14 @@ import (
 
 // Vault-level files in the vault root. Group directories hold the secrets.
 const (
-	// keyFile holds the vault key, encrypted to the passphrase (format 2), or
-	// the encrypted word "unlocked" (legacy format 1).
+	// keyFile holds the vault key, encrypted to the passphrase (formats 2
+	// and 3), or the encrypted word "unlocked" (legacy format 1).
 	keyFile = "vlt.age"
 	// formatFile records the on-disk format version.
 	formatFile = "vlt.json"
-	// migratingFile holds the new wrapped vault key while a format-1 vault is
-	// being migrated. Its presence means a migration is in progress.
+	// migratingFile holds the new wrapped vault key while a vault is being
+	// migrated to it (from format 1 or 2). Its presence means a migration is
+	// in progress.
 	migratingFile = "vlt.migrating.age"
 	// legacySentinel is the plaintext of a format-1 vlt.age.
 	legacySentinel = "unlocked"
@@ -30,8 +31,21 @@ const (
 	legacyProbeLimit = 3
 )
 
-// FormatVersion is the on-disk format this build writes.
-const FormatVersion = 2
+// FormatVersion is the on-disk format this build writes: secrets encrypted
+// to a post-quantum vault key (age's hybrid ML-KEM-768 + X25519).
+const FormatVersion = 3
+
+// legacyKeyFormat is the format of a vault whose key is X25519 (vlt 0.2 and
+// 0.3). Open upgrades it to FormatVersion (see migrate.go).
+const legacyKeyFormat = 2
+
+// formatOf returns the format of a vault whose key is id.
+func formatOf(id *crypto.Identity) int {
+	if id.PostQuantum() {
+		return FormatVersion
+	}
+	return legacyKeyFormat
+}
 
 // ErrWrongPassphrase is returned when the passphrase cannot decrypt vlt.age.
 var ErrWrongPassphrase = crypto.ErrWrongPassphrase
@@ -64,7 +78,7 @@ func (staleCopyError) Error() string {
 // Is reports that a stale copy is also a vault that exists.
 func (staleCopyError) Is(target error) bool { return target == ErrVaultExists }
 
-// ErrKeyMissing is returned by Open when a format-2 vault has lost vlt.age,
+// ErrKeyMissing is returned by Open when a vault has lost vlt.age,
 // or is a move stopped before vlt.age was copied. Restore vlt.age from a
 // backup, or copy the vault there again.
 var ErrKeyMissing = errors.New("vault key file vlt.age is missing")
@@ -249,13 +263,18 @@ func create(fsys vaultFS, loc Location, passphrase string, log *slog.Logger, o o
 	return s, nil
 }
 
-// Open unlocks the vault at location with passphrase. A format-2 vault costs
-// exactly one scrypt derivation. A legacy format-1 vault is migrated in place
-// first, costing about one scrypt per secret, once; an interrupted migration
-// is resumed. Open returns ErrWrongPassphrase if the passphrase is incorrect,
-// ErrVaultNotFound if the location holds no vault, ErrKeyMissing if a
-// format-2 vault has lost vlt.age, and ErrUnsupportedFormat for a newer
-// format. For a vault on a server it keeps the connection open until Close.
+// Open unlocks the vault at location with passphrase. A vault in the current
+// format costs exactly one scrypt derivation. A format-2 vault (an X25519
+// vault key) is upgraded to a post-quantum key once Open holds its lock,
+// costing one more scrypt and a rewrite of every secret, once; while
+// another copy of vlt has it open it is left as it is, for a later unlock.
+// A legacy format-1 vault is migrated in place first, costing about one
+// scrypt per secret, once. An interrupted migration or upgrade is resumed,
+// and one that fails fails Open. Open returns ErrWrongPassphrase if the
+// passphrase is incorrect, ErrVaultNotFound if the location holds no vault,
+// ErrKeyMissing if a vault has lost vlt.age, and ErrUnsupportedFormat for a
+// newer format. For a vault on a server it keeps the connection open until
+// Close.
 //
 // Before returning, Open records in the vault's lock file (vlt.lock) that
 // this Store has it open, until Close. A vault another copy of vlt has open
@@ -274,6 +293,10 @@ func Open(ctx context.Context, location, passphrase string, log *slog.Logger, op
 		return nil, err
 	}
 	s.lock(ctx)
+	if err := s.upgradeKey(ctx, passphrase); err != nil {
+		s.Close()
+		return nil, err
+	}
 	return s, nil
 }
 
@@ -312,7 +335,7 @@ func open(ctx context.Context, fsys vaultFS, loc Location, passphrase string, lo
 			return nil, fmt.Errorf("store.Open: %w", err)
 		}
 		s := newStore(id, fsys, loc, log, o)
-		if format != FormatVersion {
+		if format != formatOf(id) {
 			// vlt.json is missing or stale (lost, or not copied); restore it.
 			if err := s.writeFormatMarker(); err != nil {
 				id.Zero()
@@ -335,7 +358,7 @@ func open(ctx context.Context, fsys vaultFS, loc Location, passphrase string, lo
 // copied by early versions of vlt lost their sentinel; if any secret decrypts
 // with passphrase, the passphrase is proven and the vault is migrated.
 func openWithoutKeyFile(ctx context.Context, fsys vaultFS, loc Location, passphrase string, format int, log *slog.Logger, o options) (*Store, error) {
-	if format == FormatVersion {
+	if format >= legacyKeyFormat {
 		return nil, fmt.Errorf("store.Open %q: %w", loc, ErrKeyMissing)
 	}
 	paths, err := secretFiles(fsys)
@@ -356,7 +379,7 @@ func openWithoutKeyFile(ctx context.Context, fsys vaultFS, loc Location, passphr
 			return nil, fmt.Errorf("store.Open: %w", err)
 		}
 		if !encryptedToPassphrase(data) {
-			continue // a format-2 secret, encrypted to a vault key
+			continue // a format-2 or 3 secret, encrypted to a vault key
 		}
 		passphraseFiles++
 		plaintext, err := o.decryptWithPassphrase(passphrase, data)
@@ -376,8 +399,8 @@ func openWithoutKeyFile(ctx context.Context, fsys vaultFS, loc Location, passphr
 		return beginMigration(ctx, fsys, loc, passphrase, log, o)
 	}
 	if passphraseFiles == 0 {
-		// Only vault-key secrets: a format-2 vault that lost both vlt.age
-		// and vlt.json. No passphrase can open it, so don't call it wrong.
+		// Only vault-key secrets: a format-2 or 3 vault that lost both
+		// vlt.age and vlt.json. No passphrase can open it, so don't call it wrong.
 		return nil, fmt.Errorf("store.Open %q: %w", loc, ErrKeyMissing)
 	}
 	return nil, fmt.Errorf("store.Open: %w", ErrWrongPassphrase)
@@ -385,7 +408,8 @@ func openWithoutKeyFile(ctx context.Context, fsys vaultFS, loc Location, passphr
 
 // encryptedToPassphrase reports whether an age file has a scrypt
 // (passphrase) recipient stanza in its header, as format-1 secrets do.
-// Format-2 secrets have only an X25519 stanza.
+// Secrets encrypted to a vault key have only that key's stanza: X25519
+// (format 2) or mlkem768x25519 (format 3).
 func encryptedToPassphrase(data []byte) bool {
 	header, _, _ := bytes.Cut(data, []byte("\n---"))
 	return bytes.Contains(header, []byte("\n-> scrypt "))
@@ -546,17 +570,17 @@ func (s *Store) SkippedFiles() []string {
 	return s.skipped
 }
 
-// sameKey reports whether two identities share a public recipient.
+// sameKey reports whether two identities share a public key.
 func sameKey(a, b *crypto.Identity) (bool, error) {
-	ra, err := a.Recipient()
+	pa, err := a.PublicKey()
 	if err != nil {
 		return false, err
 	}
-	rb, err := b.Recipient()
+	pb, err := b.PublicKey()
 	if err != nil {
 		return false, err
 	}
-	return ra.String() == rb.String(), nil
+	return pa == pb, nil
 }
 
 // readFormat returns the format recorded in vlt.json, or 0 if absent.
@@ -575,15 +599,17 @@ func readFormat(fsys vaultFS) (int, error) {
 	return m.Format, nil
 }
 
-// hasFormatMarker reports whether vlt.json records the current format.
+// hasFormatMarker reports whether vlt.json records the format of this
+// Store's vault key.
 func (s *Store) hasFormatMarker() bool {
 	f, err := readFormat(s.fs)
-	return err == nil && f == FormatVersion
+	return err == nil && f == formatOf(s.id)
 }
 
-// writeFormatMarker writes vlt.json for the current format.
+// writeFormatMarker writes vlt.json for the format of this Store's vault
+// key: 3, or 2 for a legacy key that upgradeKey has yet to replace.
 func (s *Store) writeFormatMarker() error {
-	data, err := json.Marshal(formatMarker{Format: FormatVersion})
+	data, err := json.Marshal(formatMarker{Format: formatOf(s.id)})
 	if err != nil {
 		return fmt.Errorf("marshal format marker: %w", err)
 	}

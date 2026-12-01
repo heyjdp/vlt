@@ -91,7 +91,7 @@ func TestMigration_ResumesAfterCrashMidway(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if done, err := partial.migrateFile(internalPass, filepath.ToSlash(rel)); err != nil || !done {
+	if done, err := partial.migrateFile(oldKeys{passphrase: internalPass}, filepath.ToSlash(rel)); err != nil || !done {
 		t.Fatalf("migrateFile: done=%v err=%v", done, err)
 	}
 	firstAfterCrash, err := os.ReadFile(paths[0])

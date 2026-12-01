@@ -29,16 +29,16 @@ func TestEncryptDecrypt_RoundTrip(t *testing.T) {
 	}
 }
 
-func TestEncrypt_UsesX25519NotScrypt(t *testing.T) {
+func TestEncrypt_UsesTheHybridPostQuantumRecipientOnly(t *testing.T) {
 	t.Parallel()
 
 	ciphertext, err := crypto.Encrypt(newID(t), []byte("x"))
 	if err != nil {
 		t.Fatalf("Encrypt: %v", err)
 	}
-	if !bytes.Contains(ciphertext, []byte("\n-> X25519 ")) || bytes.Contains(ciphertext, []byte("\n-> scrypt ")) {
-		header, _, _ := bytes.Cut(ciphertext, []byte("---"))
-		t.Fatalf("secret should be encrypted to an X25519 recipient only:\n%s", header)
+	header, _, _ := bytes.Cut(ciphertext, []byte("\n---"))
+	if bytes.Count(header, []byte("\n-> ")) != 1 || !bytes.Contains(header, []byte("\n-> mlkem768x25519 ")) {
+		t.Fatalf("secret should be encrypted to one ML-KEM-768 + X25519 recipient:\n%s", header)
 	}
 }
 
