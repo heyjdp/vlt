@@ -327,3 +327,60 @@ func TestMaxWorkFactor_IsNotBelowTheDefault(t *testing.T) {
 			crypto.MaxWorkFactor, crypto.DefaultWorkFactor)
 	}
 }
+
+func TestWrapIdentityToKey_RoundTripsALegacyKeyUnderAPostQuantumOne(t *testing.T) {
+	t.Parallel()
+
+	legacy, err := crypto.ParseIdentity([]byte(legacyKey(t).String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer legacy.Zero()
+	pq := newID(t)
+
+	wrapped, err := crypto.WrapIdentityToKey(pq, legacy)
+	if err != nil {
+		t.Fatalf("WrapIdentityToKey: %v", err)
+	}
+	header, _, _ := bytes.Cut(wrapped, []byte("\n---"))
+	if !bytes.Contains(header, []byte("\n-> mlkem768x25519 ")) || bytes.Contains(header, []byte("\n-> X25519 ")) {
+		t.Fatalf("the kept key should be encrypted to the post-quantum key only:\n%s", header)
+	}
+	if bytes.Contains(wrapped, []byte("AGE-SECRET-KEY")) {
+		t.Fatal("the wrapped key is in the clear")
+	}
+
+	got, err := crypto.UnwrapIdentityWithKey(pq, wrapped)
+	if err != nil {
+		t.Fatalf("UnwrapIdentityWithKey: %v", err)
+	}
+	defer got.Zero()
+	if mustPub(t, got) != mustPub(t, legacy) || got.PostQuantum() {
+		t.Fatal("unwrapped key differs from the original")
+	}
+	if _, err := crypto.UnwrapIdentityWithKey(newID(t), wrapped); err == nil {
+		t.Fatal("another key unwrapped it")
+	}
+}
+
+func TestUnwrapIdentityWithKey_RefusesAFileThatHoldsNoKey(t *testing.T) {
+	t.Parallel()
+
+	pq := newID(t)
+	notAKey, err := crypto.Encrypt(pq, []byte(`{"name":"x"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := crypto.UnwrapIdentityWithKey(pq, notAKey); err == nil {
+		t.Fatal("a secret was taken for a key")
+	}
+}
+
+func mustPub(t *testing.T, id *crypto.Identity) string {
+	t.Helper()
+	pub, err := id.PublicKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pub
+}

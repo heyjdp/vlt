@@ -350,27 +350,254 @@ func (f secondWriteFails) WriteFileAtomic(name string, data []byte) error {
 	return f.vaultFS.WriteFileAtomic(name, data)
 }
 
-func TestOpen_AnUpgradeThatFailsFailsTheUnlockAndResumesNextTime(t *testing.T) {
+func TestOpen_AnUpgradeThatCantRewriteASecretStillUnlocksAndFinishesLater(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	rels := writeFormat2(t, dir, "a", "b", "c")
 
 	var writes int
-	_, err := Open(context.Background(), dir, internalPass, quiet(), WithWorkFactor(10),
+	s, err := Open(context.Background(), dir, internalPass, quiet(), WithWorkFactor(10),
 		withFS(func(f vaultFS) vaultFS { return secondWriteFails{vaultFS: f, writes: &writes} }))
-	if err == nil {
-		t.Fatal("an upgrade that stopped part-way must fail the unlock: half the secrets need the new key")
+	if err != nil {
+		t.Fatalf("a secret that can't be rewritten must not lock the vault: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(dir, lockFile)); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("the failed unlock left its lock behind: %v", err)
+	assertReadable(t, s, "a", "b", "c")
+	if err := s.Create(context.Background(), &Secret{Version: 1, Type: TypePassword, Name: "d", Group: "work", Value: "pw-d"}); err != nil {
+		t.Fatal(err)
 	}
+	s.Close()
+	<-s.Closed()
 	if _, err := os.Stat(filepath.Join(dir, migratingFile)); err != nil {
-		t.Errorf("the stopped upgrade should leave %s to resume from: %v", migratingFile, err)
+		t.Errorf("the unfinished upgrade should leave %s to resume from: %v", migratingFile, err)
 	}
 
+	again := openAt(t, dir)
+	assertReadable(t, again, "a", "b", "c", "d")
+	assertPostQuantum(t, dir, append(rels, "work/d.age"))
+}
+
+// legacyKeyOf unwraps the X25519 key from a format-2 vault's vlt.age, as a
+// copy of vlt that has the vault open holds it.
+func legacyKeyOf(t *testing.T, dir string) *crypto.Identity {
+	t.Helper()
+	wrapped, err := os.ReadFile(filepath.Join(dir, keyFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := crypto.UnwrapIdentity(internalPass, wrapped)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(key.Zero)
+	return key
+}
+
+func TestOpen_SavesByACopyStillHoldingTheOldKeyStayReadable(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeFormat2(t, dir, "a")
+	// An older copy of vlt opened the vault while another held its lock, so
+	// it wrote no lock of its own, and still holds the X25519 key.
+	older := New(legacyKeyOf(t, dir), dir, quiet())
+
+	upgraded := openAt(t, dir)
+	if !upgraded.id.PostQuantum() {
+		t.Fatal("the vault was not upgraded")
+	}
+	if err := older.Create(context.Background(), &Secret{Version: 1, Type: TypePassword, Name: "late", Group: "work", Value: "pw-late"}); err != nil {
+		t.Fatal(err)
+	}
+	upgraded.Close()
+	<-upgraded.Closed()
+
 	s := openAt(t, dir)
-	assertReadable(t, s, "a", "b", "c")
+	assertReadable(t, s, "a", "late")
+	listed, err := s.Contents(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed.Secrets) != 2 || len(listed.Unreadable) != 0 {
+		t.Fatalf("Contents = %d secrets, unreadable %v; want both secrets", len(listed.Secrets), listed.Unreadable)
+	}
+	// Saving it again moves it to the post-quantum key.
+	late, err := s.Get(context.Background(), "late", "work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Update(context.Background(), late); err != nil {
+		t.Fatal(err)
+	}
+	if got := stanzas(t, filepath.Join(dir, "work", "late.age")); len(got) != 1 || got[0] != "mlkem768x25519" {
+		t.Fatalf("a saved secret is encrypted to %v", got)
+	}
+}
+
+func TestUpgrade_KeepsTheOldKeyEncryptedToTheNewOneAcrossAPassphraseChange(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeFormat2(t, dir, "a")
+	older := New(legacyKeyOf(t, dir), dir, quiet())
+
+	s := openAt(t, dir)
+	if got := stanzas(t, filepath.Join(dir, retiredFile)); len(got) != 1 || got[0] != "mlkem768x25519" {
+		t.Fatalf("%s is encrypted to %v; want only the new key", retiredFile, got)
+	}
+	if err := older.Create(context.Background(), &Secret{Version: 1, Type: TypePassword, Name: "late", Group: "work", Value: "pw-late"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ChangePassphrase(context.Background(), internalPass, "a-new-passphrase"); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	<-s.Closed()
+
+	reopened, err := Open(context.Background(), dir, "a-new-passphrase", quiet(), WithWorkFactor(10))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	assertReadable(t, reopened, "a", "late")
+}
+
+// stagingStays fails removing vlt.migrating.age, so an upgrade stops after
+// replacing vlt.age.
+type stagingStays struct{ vaultFS }
+
+func (f stagingStays) Remove(name string) error {
+	if name == migratingFile {
+		return errors.New("permission denied")
+	}
+	return f.vaultFS.Remove(name)
+}
+
+func TestChangePassphrase_IsRefusedWhileAnUpgradeIsUnfinished(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeFormat2(t, dir, "a")
+
+	// vlt.age holds the new key, but vlt.migrating.age is still there: the
+	// next Open would finish the upgrade by writing it back, wrapped to the
+	// passphrase the upgrade began with.
+	s, err := Open(context.Background(), dir, internalPass, quiet(), WithWorkFactor(10),
+		withFS(func(f vaultFS) vaultFS { return stagingStays{f} }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if _, err := os.Stat(filepath.Join(dir, migratingFile)); err != nil {
+		t.Fatalf("the test needs %s left behind: %v", migratingFile, err)
+	}
+	err = s.ChangePassphrase(context.Background(), internalPass, "a-new-passphrase")
+	if err == nil || ChangeOf(err) != Unchanged || errors.Is(err, ErrWrongPassphrase) {
+		t.Fatalf("ChangePassphrase = %v (%v); want a refusal that changed nothing", err, ChangeOf(err))
+	}
+}
+
+func TestCompleteMigration_LeavesVltAgeAloneOnceAnotherCopyFinished(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeFormat2(t, dir, "a")
+	s := openAt(t, dir)
+	stale, err := crypto.WrapIdentity(internalPass, s.id, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ChangePassphrase(context.Background(), internalPass, "a-new-passphrase"); err != nil {
+		t.Fatal(err)
+	}
+
+	// A slow copy resuming the same upgrade reaches step 4 now.
+	if err := s.completeMigration(stale); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(context.Background(), dir, "a-new-passphrase", quiet(), WithWorkFactor(10)); err != nil {
+		t.Fatalf("the finished upgrade undid the passphrase change: %v", err)
+	}
+}
+
+func TestOpen_ResumesAnUpgradeAfterAnOlderCopyChangedThePassphrase(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	rels := writeFormat2(t, dir, "a", "b", "c")
+	oldKey := legacyKeyOf(t, dir)
+
+	var writes int
+	s, err := Open(context.Background(), dir, internalPass, quiet(), WithWorkFactor(10),
+		withFS(func(f vaultFS) vaultFS { return secondWriteFails{vaultFS: f, writes: &writes} }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	<-s.Closed()
+	// An older copy, which reads vlt.age as its own key, changes the
+	// passphrase before the upgrade is finished.
+	rewrapped, err := crypto.WrapIdentity("an-older-copys-passphrase", oldKey, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, keyFile), rewrapped, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	resumed := openAt(t, dir)
+	assertReadable(t, resumed, "a", "b", "c")
 	assertPostQuantum(t, dir, rels)
+}
+
+func TestOpen_TheNewPassphraseStillOpensAVaultWhoseUpgradeStoppedAtOnce(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeFormat2(t, dir, "a", "b")
+	oldKey := legacyKeyOf(t, dir)
+
+	// The upgrade wrote vlt.migrating.age and stopped; then an older copy
+	// changed the passphrase in vlt.age.
+	newKey, err := crypto.GenerateIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer newKey.Zero()
+	staged, err := crypto.WrapIdentity(internalPass, newKey, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, migratingFile), staged, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rewrapped, err := crypto.WrapIdentity("the-new-passphrase", oldKey, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, keyFile), rewrapped, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := Open(context.Background(), dir, "the-new-passphrase", quiet(), WithWorkFactor(10))
+	if err != nil {
+		t.Fatalf("the passphrase vlt.age now takes must open the vault: %v", err)
+	}
+	defer s.Close()
+	assertReadable(t, s, "a", "b")
+	if _, err := Open(context.Background(), dir, "not-either", quiet(), WithWorkFactor(10)); !errors.Is(err, ErrWrongPassphrase) {
+		t.Fatalf("a wrong passphrase: %v; want ErrWrongPassphrase", err)
+	}
+}
+
+func TestCopyTo_CarriesTheOldKeyWithAnUpgradedVault(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeFormat2(t, dir, "a")
+	older := New(legacyKeyOf(t, dir), dir, quiet())
+	s := openAt(t, dir)
+	if err := older.Create(context.Background(), &Secret{Version: 1, Type: TypePassword, Name: "late", Group: "work", Value: "pw-late"}); err != nil {
+		t.Fatal(err)
+	}
+
+	dest := filepath.Join(t.TempDir(), "moved")
+	if err := s.CopyTo(context.Background(), dest); err != nil {
+		t.Fatalf("CopyTo: %v", err)
+	}
+	assertReadable(t, openAt(t, dest), "a", "late")
 }
 
 func TestOpen_AFormat2VaultWithoutItsKeyIsStillKeyMissing(t *testing.T) {
@@ -382,5 +609,28 @@ func TestOpen_AFormat2VaultWithoutItsKeyIsStillKeyMissing(t *testing.T) {
 	}
 	if _, err := Open(context.Background(), dir, internalPass, quiet(), WithWorkFactor(10)); !errors.Is(err, ErrKeyMissing) {
 		t.Fatalf("err = %v; want ErrKeyMissing", err)
+	}
+}
+
+func TestCopyTo_IsRefusedWhileAnUpgradeIsUnfinished(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeFormat2(t, dir, "a", "b")
+
+	// Half the secrets are on the new key, and vlt.age still holds the old
+	// one: a copy without vlt.migrating.age would lose them.
+	var writes int
+	s, err := Open(context.Background(), dir, internalPass, quiet(), WithWorkFactor(10),
+		withFS(func(f vaultFS) vaultFS { return secondWriteFails{vaultFS: f, writes: &writes} }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	dest := filepath.Join(t.TempDir(), "moved")
+	if err := s.CopyTo(context.Background(), dest); !errors.Is(err, errMigrationUnfinished) {
+		t.Fatalf("CopyTo = %v; want it refused until the upgrade is finished", err)
+	}
+	if _, err := os.Stat(dest); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("nothing should be copied: %v", err)
 	}
 }

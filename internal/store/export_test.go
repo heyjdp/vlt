@@ -22,3 +22,10 @@ func (s *Store) Init() error {
 	}
 	return nil
 }
+
+// hasFormatMarker reports whether vlt.json records the format of this
+// Store's vault key.
+func (s *Store) hasFormatMarker() bool {
+	f, err := readFormat(s.fs)
+	return err == nil && f == formatOf(s.id)
+}

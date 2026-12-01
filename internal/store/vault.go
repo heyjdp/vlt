@@ -24,6 +24,10 @@ const (
 	// migrated to it (from format 1 or 2). Its presence means a migration is
 	// in progress.
 	migratingFile = "vlt.migrating.age"
+	// retiredFile holds a vault's previous, X25519 vault key, encrypted to
+	// its post-quantum vault key, once a format upgrade has replaced it (see
+	// migrate.go): files still encrypted to it stay readable.
+	retiredFile = "vlt.retired.age"
 	// legacySentinel is the plaintext of a format-1 vlt.age.
 	legacySentinel = "unlocked"
 	// legacyProbeLimit caps how many secret files Open tries when proving a
@@ -310,7 +314,14 @@ func open(ctx context.Context, fsys vaultFS, loc Location, passphrase string, lo
 	}
 
 	if wrapped, err := fsys.ReadFile(migratingFile); err == nil {
-		return resumeMigration(ctx, fsys, loc, passphrase, wrapped, log, o)
+		s, err := resumeMigration(ctx, fsys, loc, passphrase, wrapped, log, o)
+		if !errors.Is(err, ErrWrongPassphrase) {
+			return s, err
+		}
+		// An older copy of vlt, which knows nothing of the migration, may
+		// have changed the passphrase in vlt.age since it began: unlock with
+		// vlt.age, and leave the migration for the passphrase it began with.
+		log.Info("the passphrase does not open the vault's migration; trying vlt.age", "location", loc.String())
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("store.Open: %w", err)
 	}
@@ -335,6 +346,9 @@ func open(ctx context.Context, fsys vaultFS, loc Location, passphrase string, lo
 			return nil, fmt.Errorf("store.Open: %w", err)
 		}
 		s := newStore(id, fsys, loc, log, o)
+		if id.PostQuantum() {
+			s.retired = loadRetired(fsys, id, log)
+		}
 		if format != formatOf(id) {
 			// vlt.json is missing or stale (lost, or not copied); restore it.
 			if err := s.writeFormatMarker(); err != nil {
@@ -411,8 +425,14 @@ func openWithoutKeyFile(ctx context.Context, fsys vaultFS, loc Location, passphr
 // Secrets encrypted to a vault key have only that key's stanza: X25519
 // (format 2) or mlkem768x25519 (format 3).
 func encryptedToPassphrase(data []byte) bool {
+	return hasStanza(data, "scrypt")
+}
+
+// hasStanza reports whether an age file's header has a recipient stanza of
+// the given type.
+func hasStanza(data []byte, typ string) bool {
 	header, _, _ := bytes.Cut(data, []byte("\n---"))
-	return bytes.Contains(header, []byte("\n-> scrypt "))
+	return bytes.Contains(header, []byte("\n-> "+typ+" "))
 }
 
 // Change says how a change to the vault ended (see ChangeOf). The zero
@@ -464,8 +484,8 @@ func ChangeOf(err error) Change {
 // passphrase working. It returns nil once the change took effect, and
 // otherwise a *ChangeError that says whether the vault changed (ChangeOf):
 //
-//   - Unchanged for every failure before vlt.age is replaced: a wrong
-//     oldPass (ErrWrongPassphrase), ctx cancelled (checked just before the
+//   - Unchanged for every failure before vlt.age is replaced: a format
+//     upgrade not yet finished, a wrong oldPass (ErrWrongPassphrase), ctx cancelled (checked just before the
 //     write), the vault key zeroed by ZeroKey or Close (ErrClosed), a
 //     vlt.age that can't be read or holds another vault's key, a server
 //     that can't be reached or a connection lost before the rename is sent,
@@ -490,6 +510,13 @@ func (s *Store) ChangePassphrase(ctx context.Context, oldPass, newPass string) e
 // changePassphrase is ChangePassphrase's work. A vault key zeroed meanwhile
 // is ErrClosed.
 func (s *Store) changePassphrase(ctx context.Context, oldPass, newPass string) error {
+	// Finishing the migration would put back vlt.migrating.age, wrapped to
+	// the passphrase it began with.
+	if _, err := s.fs.Stat(migratingFile); err == nil {
+		return errMigrationUnfinished
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
 	data, err := s.fs.ReadFile(keyFile)
 	if err != nil {
 		return err
@@ -519,6 +546,10 @@ func (s *Store) changePassphrase(ctx context.Context, oldPass, newPass string) e
 	return s.fs.WriteFileAtomic(keyFile, wrapped)
 }
 
+// errMigrationUnfinished refuses a passphrase change or a move while
+// vlt.migrating.age exists.
+var errMigrationUnfinished = errors.New("the vault's format upgrade hasn't finished yet; lock the vault and unlock it again, then try again")
+
 // closedIfZeroed is ErrClosed for err if err says the vault key was zeroed
 // (the Store was closed, or its key zeroed, meanwhile), and err otherwise.
 func closedIfZeroed(err error) error {
@@ -533,6 +564,9 @@ func closedIfZeroed(err error) error {
 // needed to release the lock file and the connection.
 func (s *Store) ZeroKey() {
 	s.id.Zero()
+	if s.retired != nil {
+		s.retired.Zero()
+	}
 }
 
 // Close zeroes the vault key at once, then releases the vault's lock file
@@ -546,7 +580,7 @@ func (s *Store) ZeroKey() {
 // not be used after Close; calling Close again returns once the first
 // call has finished.
 func (s *Store) Close() {
-	s.id.Zero()
+	s.ZeroKey()
 	s.closeOnce.Do(func() {
 		s.refuseTakeOvers()
 		s.takeOvers.Wait()
@@ -568,6 +602,24 @@ func (s *Store) Closed() <-chan struct{} {
 // left untouched.
 func (s *Store) SkippedFiles() []string {
 	return s.skipped
+}
+
+// loadRetired returns the vault's previous key, kept in vlt.retired.age
+// encrypted to id, or nil if it has none. One that can't be read is logged:
+// only files still encrypted to it are lost with it.
+func loadRetired(fsys vaultFS, id *crypto.Identity, log *slog.Logger) *crypto.Identity {
+	data, err := fsys.ReadFile(retiredFile)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err == nil {
+		var old *crypto.Identity
+		if old, err = crypto.UnwrapIdentityWithKey(id, data); err == nil {
+			return old
+		}
+	}
+	log.Warn("cannot read the vault's previous key; files still encrypted to it can't be opened", "file", retiredFile, "err", err)
+	return nil
 }
 
 // sameKey reports whether two identities share a public key.
@@ -597,13 +649,6 @@ func readFormat(fsys vaultFS) (int, error) {
 		return 0, fmt.Errorf("%w (in %s)", err, formatFile)
 	}
 	return m.Format, nil
-}
-
-// hasFormatMarker reports whether vlt.json records the format of this
-// Store's vault key.
-func (s *Store) hasFormatMarker() bool {
-	f, err := readFormat(s.fs)
-	return err == nil && f == formatOf(s.id)
 }
 
 // writeFormatMarker writes vlt.json for the format of this Store's vault

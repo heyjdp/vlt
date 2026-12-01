@@ -63,7 +63,11 @@ type Store struct {
 	fs  vaultFS
 	loc Location
 	id  *crypto.Identity
-	log *slog.Logger
+	// retired, if set, is the vault's previous, X25519 key, which a format
+	// upgrade replaced and keeps (see migrate.go): it reads files still
+	// encrypted to it. Nothing is encrypted to it.
+	retired *crypto.Identity
+	log     *slog.Logger
 
 	opts options
 
@@ -389,7 +393,7 @@ func (s *Store) readSecret(name string) (*Secret, error) {
 // type, whose name and group give back the path it was read from; a secret
 // sharing its slug with another name (see Update) still matches.
 func (s *Store) openSecret(file string, ciphertext []byte) (*Secret, error) {
-	plaintext, err := crypto.Decrypt(s.id, ciphertext)
+	plaintext, err := s.decrypt(ciphertext)
 	if err != nil {
 		return nil, err
 	}
@@ -416,6 +420,15 @@ func (s *Store) openSecret(file string, ciphertext []byte) (*Secret, error) {
 	return &secret, nil
 }
 
+// decrypt decrypts a vault file: with the retired key if it has one and the
+// file is encrypted to an X25519 key, and with the vault key otherwise.
+func (s *Store) decrypt(ciphertext []byte) ([]byte, error) {
+	if s.retired != nil && hasStanza(ciphertext, "X25519") {
+		return crypto.Decrypt(s.retired, ciphertext)
+	}
+	return crypto.Decrypt(s.id, ciphertext)
+}
+
 // errInvalidSecret marks a file that decrypts and parses but holds no
 // usable secret.
 var errInvalidSecret = errors.New("file is not a valid secret")
@@ -425,11 +438,13 @@ var errInvalidSecret = errors.New("file is not a valid secret")
 var errMisplaced = errors.New("file holds a secret from another place in the vault")
 
 // CopyTo copies the format marker, every group folder with its secret
-// files, and last the wrapped vault key into the vault location dest
-// (local, or on a server). A vault kept inside this one's folder is not one
-// of its groups, so it is left behind. An open Store never has a migration
-// in progress, so vlt.migrating.age is not copied, and the lock file belongs
-// to this location, so it is not either.
+// files, the retired key (vlt.retired.age, after a format upgrade), and
+// last the wrapped vault key into the vault location dest (local, or on a
+// server). A vault kept inside this one's folder is not one of its groups,
+// so it is left behind. The lock file belongs to this location, so it is
+// not copied. While a format upgrade is unfinished (vlt.migrating.age
+// exists), CopyTo refuses, before touching dest: vlt.age still holds the
+// old key, which reads only some of the secrets.
 //
 // vlt.age goes last so that a copy stopped part-way (cancelled, or a lost
 // connection) never looks like a whole vault: opening it reports
@@ -440,6 +455,11 @@ var errMisplaced = errors.New("file holds a secret from another place in the vau
 // vault's files would make its secrets unrecoverable; so is one where
 // another vault's vlt.age appears during the copy.
 func (s *Store) CopyTo(ctx context.Context, dest string) error {
+	if _, err := s.fs.Stat(migratingFile); err == nil {
+		return fmt.Errorf("store.CopyTo: %w", errMigrationUnfinished)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("store.CopyTo: %w", err)
+	}
 	dst, loc, err := openLocation(ctx, dest, s.opts)
 	if err != nil {
 		return fmt.Errorf("store.CopyTo: %w", err)
@@ -469,6 +489,11 @@ func (s *Store) copyTo(ctx context.Context, dst vaultFS) error {
 	}
 	if err := s.copySecrets(ctx, dst, done); err != nil {
 		return err
+	}
+	if !done[retiredFile] {
+		if err := s.copyFile(ctx, dst, retiredFile); err != nil {
+			return err
+		}
 	}
 	return s.copyKey(ctx, dst)
 }
@@ -506,7 +531,7 @@ func (s *Store) resumable(ctx context.Context, dst vaultFS) (map[string]bool, er
 	}
 	done := make(map[string]bool, len(paths)+1)
 	stale := false
-	for _, name := range append(paths, formatFile) {
+	for _, name := range append(paths, formatFile, retiredFile) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
@@ -521,7 +546,7 @@ func (s *Store) resumable(ctx context.Context, dst vaultFS) (map[string]bool, er
 			stale = true
 		case copiedForeign:
 			return nil, ErrVaultExists
-		case copiedMissing: // only the marker can be missing
+		case copiedMissing: // only the marker or the retired key can be missing
 		}
 	}
 	if stale {
@@ -561,10 +586,10 @@ func (s *Store) compareCopied(dst vaultFS, name string) (copiedState, error) {
 		return copiedSame, nil
 	case err != nil && !errors.Is(err, fs.ErrNotExist):
 		return 0, err
-	case name == formatFile:
+	case name == formatFile || name == retiredFile:
 		return copiedForeign, nil
 	}
-	plaintext, err := crypto.Decrypt(s.id, theirs)
+	plaintext, err := s.decrypt(theirs)
 	if errors.Is(err, crypto.ErrIdentityZeroed) {
 		return 0, err // closed (locked) meanwhile: no answer
 	}

@@ -246,6 +246,40 @@ func UnwrapIdentity(passphrase string, wrapped []byte) (*Identity, error) {
 	return id, nil
 }
 
+// WrapIdentityToKey encrypts the vault key id to another vault key, to,
+// without a passphrase: whoever holds to can recover id. The store keeps a
+// vault's previous key this way after a format upgrade. It runs no key
+// derivation.
+func WrapIdentityToKey(to, id *Identity) ([]byte, error) {
+	r, err := to.recipientOf()
+	if err != nil {
+		return nil, fmt.Errorf("crypto.WrapIdentityToKey: %w", err)
+	}
+	out, err := wrapTo(r, id)
+	if err != nil {
+		return nil, fmt.Errorf("crypto.WrapIdentityToKey: %w", err)
+	}
+	return out, nil
+}
+
+// UnwrapIdentityWithKey decrypts a vault key that WrapIdentityToKey
+// encrypted to key.
+func UnwrapIdentityWithKey(key *Identity, wrapped []byte) (*Identity, error) {
+	plaintext, err := Decrypt(key, wrapped)
+	if err != nil {
+		return nil, fmt.Errorf("crypto.UnwrapIdentityWithKey: %w", err)
+	}
+	if !IsSecretKey(plaintext) {
+		Wipe(plaintext)
+		return nil, fmt.Errorf("crypto.UnwrapIdentityWithKey: %w", errors.New("wrapped payload is not an age secret key"))
+	}
+	id, err := ParseIdentity(plaintext)
+	if err != nil {
+		return nil, fmt.Errorf("crypto.UnwrapIdentityWithKey: %w", err)
+	}
+	return id, nil
+}
+
 // IsSecretKey reports whether plaintext looks like an age secret key, hybrid
 // post-quantum or X25519, which distinguishes a vault key in vlt.age from a
 // legacy sentinel.
