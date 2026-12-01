@@ -185,6 +185,10 @@ Added 2026-11-12, from the third architecture review. Goal: the store owns its l
 Added 2026-11-12, from the fourth architecture review, which found the production modules deep. Goal: one App test rig, so the most-changed file's tests cross one seam.
 - [[F53 App test rig]]
 
+### Phase 15: Post-quantum vault key
+Added 2026-12-02, after age's post-quantum notice. Goal: secrets encrypted to a post-quantum vault key, and older vaults upgraded on unlock ([[ADR-003 Post-quantum vault key]]). Built on the branch `feat/pq-vault-key` for 0.4.0 and held there until the user decides whether to merge.
+- [[F54 Post-quantum vault key]]
+
 ## Tracker
 
 ![[Roadmap.base]]

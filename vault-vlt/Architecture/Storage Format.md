@@ -12,8 +12,8 @@ created: 2026-10-27
 
 ```mermaid
 graph TD
-    root["vault/"] --> key["vlt.age<br/><i>Enc_scrypt(AGE-SECRET-KEY-1…)</i>"]
-    root --> fmt["vlt.json<br/><i>{&quot;format&quot;:2}</i>"]
+    root["vault/"] --> key["vlt.age<br/><i>Enc_scrypt(AGE-SECRET-KEY-PQ-1…)</i>"]
+    root --> fmt["vlt.json<br/><i>{&quot;format&quot;:3}</i>"]
     root --> lock["vlt.lock<br/><i>who has it open</i>"]
     root --> g1["default/"]
     root --> g2["work/"]
@@ -30,7 +30,7 @@ graph TD
 - Path: `vault/<NormalizeGroup(group)>/<Slugify(name)>.age`. `store.SecretID` (from `Secret.ID()`) is this rule as a comparable value, and `store.GroupID` (from `GroupIDOf(label)`) the group-folder part; the UI compares them rather than slugifying names itself ([[F39 Secret files and keys]]).
 - The envelope's `group` is the name as typed and trimmed (`GroupLabel`); only the directory is slugified. Labels that differ only in case or punctuation (`Personal Finance`, `personal-finance`) share one directory. The UI lists one label per directory and files new secrets under the existing spelling.
 - A subdirectory holding `vlt.json` or `vlt.migrating.age` is a nested vault, not a group: `Contents`, `CopyTo`, `Exists`, `Open` and migration ignore its files (one walker, `groupFolders`, since [[F39 Secret files and keys]]). Other nested vaults can't be told apart by layout (a secret named "vlt" is stored in its group as `vlt.age`), so `Open` accepts a passphrase only if a probed file decrypts to a secret's JSON envelope, and migration never re-encrypts a file that decrypts to anything else (another vault's sentinel or key).
-- Secrets are encrypted to the vault's X25519 key. `vlt.age` holds that key, encrypted to the passphrase (scrypt). `vlt.json` records the format version. `vlt.migrating.age` exists only while a format-1 vault is being migrated.
+- Secrets are encrypted to the vault key, a post-quantum key (age's hybrid ML-KEM-768 + X25519; one `mlkem768x25519` stanza per file). `vlt.age` holds that key, encrypted to the passphrase (scrypt). `vlt.json` records the format version: 3, or 2 for a vault from vlt 0.1 to 0.3, whose key is X25519 (`AGE-SECRET-KEY-1…`, `X25519` stanzas) until an unlock upgrades it ([[ADR-003 Post-quantum vault key]]). `vlt.migrating.age` exists only while a vault is being migrated from format 1 or upgraded from format 2.
 
 ## Slug function
 

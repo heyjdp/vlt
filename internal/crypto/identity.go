@@ -6,7 +6,7 @@
 // unlocking costs exactly one scrypt derivation regardless of vault size.
 //
 // New vault keys are post-quantum: age's hybrid ML-KEM-768 + X25519 keys
-// (AGE-SECRET-KEY-PQ-1...). Vaults made by vlt 0.2 and 0.3 have an X25519
+// (AGE-SECRET-KEY-PQ-1...). Vaults made by vlt 0.1 to 0.3 have an X25519
 // key (AGE-SECRET-KEY-1...), which this package still reads so that the
 // store can move their secrets to a post-quantum key.
 package crypto

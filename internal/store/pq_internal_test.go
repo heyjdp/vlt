@@ -14,7 +14,7 @@ import (
 	"github.com/heyjdp/vlt/internal/crypto"
 )
 
-// legacyVaultKey returns an X25519 vault key, as vlt 0.2 and 0.3 made.
+// legacyVaultKey returns an X25519 vault key, as vlt 0.1 to 0.3 made.
 func legacyVaultKey(t *testing.T) *crypto.Identity {
 	t.Helper()
 	x, err := age.GenerateX25519Identity()
@@ -28,7 +28,7 @@ func legacyVaultKey(t *testing.T) *crypto.Identity {
 	return id
 }
 
-// writeFormat2 writes a format-2 vault, as vlt 0.2 and 0.3 left it: an X25519
+// writeFormat2 writes a format-2 vault, as vlt 0.1 to 0.3 left it: an X25519
 // vault key in vlt.age and secrets in work/ encrypted to it. It returns the
 // secrets' file names, relative to dir.
 func writeFormat2(t *testing.T, dir string, names ...string) []string {
@@ -290,12 +290,12 @@ func TestOpen_ResumesAnUpgradeStoppedAfterTheKeySwap(t *testing.T) {
 	assertPostQuantum(t, dir, rels)
 }
 
-func TestOpen_FinishesAFormat1MigrationThatVlt03LeftAndUpgradesIt(t *testing.T) {
+func TestOpen_FinishesAFormat1MigrationAnEarlierVltBeganAndUpgradesIt(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	writeLegacy(t, dir, "a", "b", "c")
 
-	// vlt 0.3 began migrating to an X25519 key and re-encrypted one secret.
+	// An earlier vlt (0.1 to 0.3) began migrating to an X25519 key and re-encrypted one secret.
 	oldKey := legacyVaultKey(t)
 	defer oldKey.Zero()
 	wrapped, err := crypto.WrapIdentity(internalPass, oldKey, 10)

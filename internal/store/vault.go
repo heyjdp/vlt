@@ -35,7 +35,7 @@ const (
 // to a post-quantum vault key (age's hybrid ML-KEM-768 + X25519).
 const FormatVersion = 3
 
-// legacyKeyFormat is the format of a vault whose key is X25519 (vlt 0.2 and
+// legacyKeyFormat is the format of a vault whose key is X25519 (vlt 0.1 to
 // 0.3). Open upgrades it to FormatVersion (see migrate.go).
 const legacyKeyFormat = 2
 

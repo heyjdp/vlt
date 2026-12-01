@@ -9,8 +9,12 @@ The folder that holds a person's encrypted secrets and their vault key, on this 
 _Avoid_: database, store (in user-facing text), repository
 
 **Vault key**:
-The random key every secret is encrypted to; it is itself encrypted to the passphrase.
+The random key every secret is encrypted to; it is itself encrypted to the passphrase. It is post-quantum: a copy of the vault taken today can't be read later by a quantum computer. Vaults from before format 3 have one that is not, until their format upgrade.
 _Avoid_: identity, master key
+
+**Format upgrade**:
+Rewriting an older vault, once, when it is unlocked, into the current format; also called a migration. The upgrade to format 3 gives the vault a post-quantum vault key; it waits while the vault is open elsewhere.
+_Avoid_: conversion, update (that is a new version of vlt)
 
 **Passphrase**:
 What the person chooses when creating a vault and types to unlock it; vlt never stores or keeps it.

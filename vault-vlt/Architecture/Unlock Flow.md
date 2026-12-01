@@ -35,7 +35,7 @@ sequenceDiagram
         User->>A: passphrase ×2 (create screen, ≥12 chars, must match)
         A->>O: Create(dir, passphrase)
         O-)S: Create (background)
-        S->>S: Create: new X25519 key, wrap (scrypt), take vlt.lock
+        S->>S: Create: new post-quantum key, wrap (scrypt), take vlt.lock
     else vault exists
         User->>A: passphrase
         A->>O: Unlock(dir, passphrase)
@@ -45,6 +45,9 @@ sequenceDiagram
             S->>S: migrate (1× scrypt per secret, once)
         end
         S->>S: take vlt.lock
+        opt format-2 vault (X25519 key), lock taken
+            S->>S: upgrade to a post-quantum key (1× scrypt, every secret rewritten, once)
+        end
     end
     alt vlt.lock held by another copy (OpenElsewhere)
         O->>A: waiting (holder); opener holds the Waiting vault
@@ -57,18 +60,19 @@ sequenceDiagram
     end
     A-)S: Contents(session ctx), background
     loop each of n files
-        S->>S: X25519 decrypt (µs)
+        S->>S: ML-KEM-768 + X25519 decrypt (µs)
     end
     S--)A: fyne.Do(update list)
 ```
 
-Since [[F01 Scrypt-wrapped identity]], unlock costs exactly one scrypt (measured by `TestOpen_RunsExactlyOneScrypt`), and listing is fast. See [[Scrypt Cost Model]].
+Since [[F01 Scrypt-wrapped identity]], unlock costs exactly one scrypt (measured by `TestOpen_RunsExactlyOneScrypt`), and listing is fast. See [[Scrypt Cost Model]]. Upgrading a format-2 vault to a post-quantum key costs one more scrypt, once, and waits while the vault is open elsewhere ([[F54 Post-quantum vault key]]).
 
 > [!success] Off the UI thread since F10
 > The unlock and create screens show a progress bar while scrypt runs. After unlock, all vault work uses a runner bound to the session context, so locking cancels it and drops late results. See [[F10 Keep vault IO off the UI goroutine]].
 
 ## Related
 - [[ADR-001 Scrypt-wrapped X25519 identity]]
+- [[ADR-003 Post-quantum vault key]]
 - [[F04 Confirm passphrase on vault creation]]
 - [[F10 Keep vault IO off the UI goroutine]]
 - [[F50 Opening a vault]]

@@ -50,6 +50,7 @@ graph LR
 - [[2026-10-27 Code Review]]
 - [[ADR-001 Scrypt-wrapped X25519 identity]]
 - [[ADR-002 Vaults on a server over the system ssh]]
+- [[ADR-003 Post-quantum vault key]] (proposed)
 
 ### Roadmap
 - [[Roadmap]]: phased plan

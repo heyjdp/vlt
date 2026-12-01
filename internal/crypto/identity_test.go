@@ -39,7 +39,7 @@ func TestGenerateIdentity_ReturnsAPostQuantumKey(t *testing.T) {
 	}
 }
 
-// legacyKey returns an X25519 secret key, as vlt 0.2 and 0.3 generated.
+// legacyKey returns an X25519 secret key, as vlt 0.1 to 0.3 generated.
 func legacyKey(t *testing.T) *age.X25519Identity {
 	t.Helper()
 	x, err := age.GenerateX25519Identity()

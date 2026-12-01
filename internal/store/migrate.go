@@ -38,7 +38,7 @@ import (
 // destroy data it cannot read.
 //
 // An upgrade from format 2 runs only while the Store holds the vault's lock
-// (see upgradeKey). A format-1 migration that vlt 0.2 or 0.3 began has an
+// (see upgradeKey). A format-1 migration that vlt 0.1 to 0.3 began has an
 // X25519 key in vlt.migrating.age; it is finished as format 2, then
 // upgraded.
 

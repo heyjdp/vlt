@@ -21,7 +21,7 @@ vlt follows the system's light or dark mode. `make screenshots` re-renders the m
 
 - **Passphrase-only unlock** — no external key files, no OS keychain dependency
 - **Safe vault creation** — when no vault exists at the configured location (first run, or after switching to an empty or missing folder), a dedicated screen shows where the vault will be created and asks for the passphrase twice (at least 12 characters not counting leading or trailing spaces; five or more random words recommended), so a typo can never become the passphrase. The same screen offers *Open Existing Vault…* to pick a folder that already holds a vault, for example after the saved location was lost, and *Use a Vault on a Server…* for one on an SSH server (neither when `VLT_VAULT_DIR` sets the location). A folder without a vault is refused, with a pointer to the subfolder if you picked the folder above a vault, and the new location is saved once the vault unlocks. If the vault directory cannot be read (for example, permission denied) or its server cannot be reached, vlt shows the error and a Retry button rather than offering to create a vault over it
-- **age encryption** — each secret is an individual `.age` file encrypted to a random X25519 vault key; the vault key is encrypted to your passphrase with scrypt, so unlocking costs one scrypt derivation however many secrets you have
+- **age encryption** — each secret is an individual `.age` file encrypted to a random post-quantum vault key (age's hybrid ML-KEM-768 + X25519); the vault key is encrypted to your passphrase with scrypt, so unlocking costs one scrypt derivation however many secrets you have
 - **Secure memory (best-effort)** — the vault key's encoded form is held in mlock'd memory via memguard and destroyed on lock; passphrase fields are cleared as soon as they are read, and on lock loaded secrets are emptied and vlt's references to them dropped. Go cannot wipe strings, so the parsed key and secret text live on the heap until garbage-collected
 - **Secret types** — passwords, structured login records (URL/username/password/TOTP; the password and TOTP secret are masked), and encrypted files
 - **One-time codes** — a record with a TOTP secret shows its current code (usually six digits, as an authenticator app shows), the seconds until it changes, and *Copy Code*, which copies it like any secret (cleared after the clipboard TTL and on lock). Paste the secret a site shows when you set up two-factor authentication: the base32 text (spaces, hyphens and lower case are fine) or the whole `otpauth://totp/…` link from its QR code, whose digits (6–8), period (1–300 s) and algorithm (SHA-1, SHA-256, SHA-512) are honoured. Codes follow RFC 6238; counter-based (HOTP) and Steam Guard codes are not supported, and their links are refused. A new or changed secret that can't be read is refused when you save; one saved earlier shows why it can't make codes, and doesn't stop the record's other fields being saved. **Both factors in one place:** the TOTP secret is kept in the vault with the password, so anyone who unlocks the vault, or guesses its passphrase from a copy, has both. For accounts whose second factor must survive that, keep the TOTP secret in a separate authenticator
@@ -46,7 +46,7 @@ vlt follows the system's light or dark mode. `make screenshots` re-renders the m
 ```
 vault/
 ├── vlt.age                  # Vault key, encrypted to the passphrase (scrypt)
-├── vlt.json                 # Format marker: {"format":2}
+├── vlt.json                 # Format marker: {"format":3}
 ├── vlt.lock                 # Who has the vault open (while vlt has it unlocked)
 ├── work/
 │   ├── github-api-key.age
@@ -261,8 +261,8 @@ go tool cover -html=coverage.out
 
 The test suite covers:
 
-- **crypto** — vault-key generation, wrap/unwrap with a passphrase, wrong-passphrase rejection, zeroing, encrypt/decrypt round-trips, X25519-only secret encryption, legacy passphrase decryption, tampered, truncated or extended files refused (never partly decrypted; damage under the right passphrase is not called a wrong passphrase); a work factor above the cap refused before any key derivation; zeroing the key while a passphrase wrap is deriving returns at once, and that wrap then fails
-- **store** — secret types and JSON marshalling, slugification, name validation, group directories and labels (kept as typed), secret and group IDs (equal exactly when two secrets share a file, or two labels a folder), CRUD operations (create/update/get/delete, and listing with `Contents`), refusal to overwrite on create and on slug collision (the refusal carries the secret already there, or why its file can't be read), vault create/open/exists (a vault in a subfolder is never mistaken for a group), one-scrypt-per-unlock check, passphrase change (only `vlt.age` rewritten; each outcome reported: changed, unchanged for a wrong passphrase, a refused write, a cancelled context or a zeroed key, and maybe changed when a local rename could not be synced; `ChangeOf` counting only an explicit unchanged as unchanged), format-1 migration (including resume after a crash), atomic writes, vault copy (a vault kept inside the vault's folder is neither copied nor listed as an unreadable secret file; `vlt.age` copied last, so an interrupted copy has none and does not open as a vault; copying again finishes an interrupted copy of the same vault without rewriting what is there, and stops when cancelled while comparing; a copy the vault changed since is refused as such, and a folder without `vlt.age` holding anything else is refused; a `vlt.age` written there meanwhile is never replaced), `Contents` stopping when its context is cancelled, damaged, foreign or misplaced secret files (a flipped byte, another vault's file, a file copied over another secret or into another group, a file that holds no secret) refused by `Get` (not reported as missing), skipped and named by `Contents`; a file given as the vault location refused as not a folder on every system
+- **crypto** — vault-key generation, wrap/unwrap with a passphrase, wrong-passphrase rejection, zeroing, encrypt/decrypt round-trips, secrets encrypted to the hybrid post-quantum recipient only, legacy X25519 keys still read (and neither kind of key reading the other's files), legacy passphrase decryption, tampered, truncated or extended files refused (never partly decrypted; damage under the right passphrase is not called a wrong passphrase); a work factor above the cap refused before any key derivation; zeroing the key while a passphrase wrap is deriving returns at once, and that wrap then fails
+- **store** — secret types and JSON marshalling, slugification, name validation, group directories and labels (kept as typed), secret and group IDs (equal exactly when two secrets share a file, or two labels a folder), CRUD operations (create/update/get/delete, and listing with `Contents`), refusal to overwrite on create and on slug collision (the refusal carries the secret already there, or why its file can't be read), vault create/open/exists (a vault in a subfolder is never mistaken for a group), one-scrypt-per-unlock check, passphrase change (only `vlt.age` rewritten; each outcome reported: changed, unchanged for a wrong passphrase, a refused write, a cancelled context or a zeroed key, and maybe changed when a local rename could not be synced; `ChangeOf` counting only an explicit unchanged as unchanged), format-1 migration (straight to a post-quantum key, including resume after a crash, and finishing one that an earlier vlt began), the upgrade of a format-2 vault to a post-quantum key (every secret re-encrypted, two scrypts once; postponed while another copy of vlt has the vault open; resumed after stopping part-way or after the key swap; a failed upgrade fails the unlock, releases the lock and resumes next time), atomic writes, vault copy (a vault kept inside the vault's folder is neither copied nor listed as an unreadable secret file; `vlt.age` copied last, so an interrupted copy has none and does not open as a vault; copying again finishes an interrupted copy of the same vault without rewriting what is there, and stops when cancelled while comparing; a copy the vault changed since is refused as such, and a folder without `vlt.age` holding anything else is refused; a `vlt.age` written there meanwhile is never replaced), `Contents` stopping when its context is cancelled, damaged, foreign or misplaced secret files (a flipped byte, another vault's file, a file copied over another secret or into another group, a file that holds no secret) refused by `Get` (not reported as missing), skipped and named by `Contents`; a file given as the vault location refused as not a folder on every system
   - *Storage*: one contract test runs against both the local file system and the SFTP backend (through pkg/sftp's server over an in-process pipe): atomic and exclusive writes, permissions, missing-file errors. A whole vault lifecycle runs on the SFTP backend (create, CRUD, passphrase change, reopen, copy between local and remote, only ciphertext on the server). Other tests cover a passphrase change whose rename reached the server but whose reply was lost (maybe changed, and the new passphrase opens the vault) and one cut off before the rename was sent (unchanged), reconnecting after a dropped connection, refusing a server without safe writes, the ssh arguments, and reporting what a failing `ssh` printed
   - *Locations*: parsing local paths, `host:path` and `ssh://` forms (IPv6, ports, `~`), rejecting values ssh could read as options or that aren't IPv6 addresses, and round trips through `String` (paths with `#`, `?`, `%`, spaces, `@[` or a folder named `~`), also checked by a fuzz test (`go test ./internal/store -run ^$ -fuzz FuzzParseLocation`)
   - *Lock file*: recorded by `Open` and `Create` and removed on close, another computer's lock reported by the opened store and taken over on request (a takeover that cannot write the lock fails and leaves it), a takeover running when the store is closed waited for and its lock released, one after closing refused, a crashed local copy's lock taken over, someone else's lock never removed, nor the next session's when a quick lock and unlock overlap its release; a damaged lock, or one this user may not read, counts as open elsewhere, a dropped connection while reading it is retried, and one that persists, an I/O error or a lock that cannot be written is logged and the vault opens
@@ -377,7 +377,7 @@ Each setting is resolved in this order: environment variable, then the saved val
 cmd/vlt/main.go              Entry point, config, Fyne bootstrap
 internal/
 ├── crypto/
-│   ├── identity.go          Vault key (X25519) in memguard; wrap/unwrap with passphrase (scrypt)
+│   ├── identity.go          Vault key (post-quantum, or legacy X25519) in memguard; wrap/unwrap with passphrase (scrypt)
 │   └── vault.go             Encrypt/decrypt secrets to the vault key
 ├── store/
 │   ├── secret.go            Secret types, JSON envelope, slugification, group directories and labels
@@ -390,7 +390,7 @@ internal/
 │   ├── process_*.go         Whether a process is still running (stale locks)
 │   ├── console_*.go         Starting ssh without a console window on Windows
 │   ├── vault.go             Create/Open/ChangePassphrase, format marker
-│   ├── migrate.go           Crash-safe format-1 → format-2 migration
+│   ├── migrate.go           Crash-safe migration to format 3 (from format 1, and the format-2 key upgrade)
 │   └── atomic.go            Atomic file writes
 ├── totp/
 │   └── totp.go              One-time codes (RFC 6238) from a base32 secret or otpauth:// link
@@ -453,22 +453,26 @@ Icon.png                     App icon (1024×1024), the source of the 256px copi
 
 ### One scrypt-wrapped vault key
 
-Each vault has a random age X25519 identity, the **vault key**. Every secret is encrypted to it, which costs microseconds. The vault key itself is stored in `vlt.age`, encrypted to the passphrase with age's scrypt recipient (work factor N=2^18, random salt). Unlocking therefore runs exactly one scrypt derivation regardless of how many secrets the vault holds, and a wrong passphrase fails immediately on that one file.
+Each vault has a random age identity, the **vault key**. Every secret is encrypted to it, which costs microseconds. The vault key itself is stored in `vlt.age`, encrypted to the passphrase with age's scrypt recipient (work factor N=2^18, random salt). Unlocking therefore runs exactly one scrypt derivation regardless of how many secrets the vault holds, and a wrong passphrase fails immediately on that one file.
 
 An offline attacker with the vault directory still pays one scrypt per passphrase guess, as before, so security depends on passphrase strength. A `vlt.age` asking for more than 2^20 is refused before any derivation, so whoever can write the vault's files can't make unlocking arbitrarily costly. Changing the passphrase rewraps only `vlt.age`, atomically.
+
+The vault key is post-quantum: age's hybrid ML-KEM-768 + X25519 key (`AGE-SECRET-KEY-PQ-1…`), so a secret file copied today can't be decrypted later by a quantum computer, as one encrypted to a plain X25519 key could be. The hybrid holds as long as either half does. `vlt.age` needs no change for this: age's scrypt recipient is a passphrase, not a public key, and is already post-quantum. See [age's notice](https://age-encryption.org/pq-warning).
 
 The vault stays fully portable: copy the directory anywhere and unlock with the same passphrase. There is no OS keychain dependency, which matters for OpenBSD support. Because `vlt.age` holds the only copy of the vault key, back it up with the rest of the vault.
 
 ### Format versions and migration
 
-`vlt.json` records the on-disk format. Format 1 (earlier versions) encrypted every secret directly to the passphrase and used `vlt.age` as a sentinel containing the word "unlocked". On first unlock of a format-1 vault, vlt migrates it in place:
+`vlt.json` records the on-disk format. Format 1 (before vlt's first release) encrypted every secret directly to the passphrase and used `vlt.age` as a sentinel containing the word "unlocked". Format 2 (vlt 0.1 to 0.3) had an X25519 vault key. Format 3 has a post-quantum one. On unlock, vlt migrates an older vault in place:
 
 1. Generate a vault key and write it, wrapped, to `vlt.migrating.age`.
-2. Re-encrypt each secret to the vault key (one atomic write per file; files already migrated are skipped).
+2. Re-encrypt each secret to the vault key (one atomic write per file; files already migrated are skipped). Format-2 secrets are read with the old key, which `vlt.age` still holds; format-1 secrets with the passphrase.
 3. Atomically replace `vlt.age` with the wrapped key.
 4. Write `vlt.json` and delete `vlt.migrating.age`.
 
-A crash at any step leaves a vault that the next unlock finishes migrating. Secrets that do not decrypt with the passphrase are left untouched and reported in a dialog.
+A crash at any step leaves a vault that the next unlock finishes migrating; a migration that fails fails the unlock. Secrets that decrypt with neither are left untouched and reported in a dialog.
+
+A format-2 vault is upgraded only once vlt holds its lock (`vlt.lock`), and costs one more scrypt (to wrap the new key), once. If another copy of vlt has the vault open, the upgrade waits for a later unlock: that copy holds the old key, and secrets it saved after the upgrade would be encrypted to a key no longer kept. vlt 0.3 and earlier can't open a format-3 vault, and say it was made by a newer version.
 
 ### Group-based directory structure
 
@@ -486,7 +490,7 @@ Fyne produces a single binary with no runtime dependencies beyond the system's O
 
 The vault key's encoded form is stored in a memguard LockedBuffer, which provides mlock (prevents swapping to disk), guard pages (detect buffer overflows), and explicit zeroing. The buffer is destroyed on lock and on exit.
 
-This is best-effort, and the limits are worth stating plainly. Go strings cannot be wiped, so age's parsed `X25519Identity`, the passphrase as typed, and every decrypted secret shown in the UI live on the ordinary Go heap until the garbage collector reclaims them. vlt narrows the exposure instead:
+This is best-effort, and the limits are worth stating plainly. Go strings cannot be wiped, so age's parsed identity, the passphrase as typed, and every decrypted secret shown in the UI live on the ordinary Go heap until the garbage collector reclaims them. vlt narrows the exposure instead:
 - passphrase fields are cleared as soon as they are read
 - on lock, loaded secrets are emptied and the form's fields blanked (Fyne may keep old widgets cached for a while), vlt's references to them are dropped, open dialogs are dismissed, and the clipboard is cleared if it still holds vlt's copy
 - decrypted byte buffers that vlt owns are zeroed after use (copies made inside libraries are not)
