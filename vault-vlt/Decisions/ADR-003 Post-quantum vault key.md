@@ -38,15 +38,20 @@ For vlt:
 **Option A.**
 - New vaults get a hybrid key (`age.GenerateHybridIdentity`). `vlt.json` records **format 3**.
 - A format-2 vault is upgraded on unlock with the format-1 migration's steps: the new key is wrapped into `vlt.migrating.age` (exclusively), each secret is re-encrypted from the old key to the new one (resumable, one atomic write per file), then `vlt.age` and `vlt.json` are replaced. Format-1 vaults migrate straight to format 3.
-- **The upgrade runs only once `Open` holds the vault's lock.** A copy of vlt that already has the vault open holds the X25519 key, and would go on saving secrets encrypted to it that nothing could read once the upgrade replaced it. While the vault is open elsewhere, or its lock can't be taken, the upgrade waits for a later unlock.
-- **A failed upgrade fails the unlock** (half the secrets need the new key), releases the lock, and the next unlock resumes it.
+- **The old key is kept for good**, in `vlt.retired.age`, encrypted to the new key, and written before any secret is re-encrypted. The vault can't stop receiving files encrypted to the old key: a copy of vlt that had the vault open before the upgrade still holds it and saves with it, and the lock can't see every such copy (one opened while another held the lock writes no lock of its own; older versions know nothing of upgrades). vlt reads those files with the kept key, and moves each to the new key when it is saved again. Keeping it costs no security: it is protected by the post-quantum key, and what it reads was exposed anyway.
+- **An upgrade never stops the vault opening.** With the old key kept, every secret stays readable at every step, so one the upgrade can't rewrite (a folder it may not write, a server that refuses) is left for a later unlock, which finishes the upgrade. Only a cancelled unlock fails. Until the upgrade is finished, *Change Passphrase* and *Move Vault* are refused.
+- **The upgrade starts only once `Open` holds the vault's lock**, so that it doesn't overwrite an edit another copy is saving to the same file. While the vault is open elsewhere, or its lock can't be taken, it waits for a later unlock.
 - `crypto.Identity` reads both kinds of key, so vlt can still open a format-2 vault to upgrade it.
 
+The first version of this decision failed the unlock on any error and threw the old key away. The code review of [[F54 Post-quantum vault key]] showed that this lost, for good, what a copy that opened the vault "elsewhere" saved after another copy upgraded it, and that one file the upgrade couldn't write locked the vault for every version of vlt.
+
 ## Consequences
-- An upgrade costs one more scrypt (wrapping the new key) and a rewrite of every secret, once. A resumed migration reads `vlt.age` as well as `vlt.migrating.age` (two scrypts) to find the key being replaced. Unlocking a format-3 vault still costs one scrypt.
+- An upgrade costs one more scrypt (wrapping the new key) and a rewrite of every secret, once. A resumed upgrade reads the old key from `vlt.retired.age`, or, if it stopped before writing that, from `vlt.age` (two scrypts). Unlocking a format-3 vault still costs one scrypt; reading the kept key needs none.
+- A secret an older copy saves after the upgrade stays encrypted to the old key, exposed as before, until it is saved again with this version. vlt doesn't look for such files on each unlock.
 - vlt 0.3 and earlier refuse a format-3 vault as newer than they support. During an interrupted upgrade they fail to read the post-quantum key in `vlt.migrating.age`, and change nothing.
 - Copies of a vault taken before its upgrade stay readable to a future quantum attacker; only changing the secrets themselves helps with those.
-- A move to another folder that vlt 0.3 left unfinished can't be finished after the upgrade (its files are encrypted to the old key); the folder has to be deleted and the move repeated.
+- A move to another folder that vlt 0.3 left unfinished can't be finished after the upgrade, since its files no longer match the vault's; vlt reports it as a copy the vault has changed since, to be deleted before moving again.
+- An older copy of vlt that moves the vault after it was upgraded doesn't know to copy `vlt.retired.age`, so at the new location files still encrypted to the old key can't be read; the original is untouched.
 - Builds from before 0.1.0 took no lock, so the upgrade can't see them. Every release of vlt has the lock file, so no such copy should exist.
 
 ## Related

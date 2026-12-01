@@ -13,7 +13,7 @@ created: 2026-10-27
 | Asset | Threat | Current mitigation | Gap |
 |---|---|---|---|
 | Vault files at rest | Offline brute force | age scrypt, $N=2^{18}$ | Depends on passphrase strength ([[Passphrase Strength]]) |
-| Vault files copied today | A future quantum computer ("harvest now, decrypt later") | Secrets encrypted to a hybrid ML-KEM-768 + X25519 vault key; `vlt.age` wrapped with scrypt, already post-quantum ([[F54 Post-quantum vault key]]) | Copies of a format-2 vault taken before its upgrade stay exposed to such an attacker; a format-2 vault open elsewhere is upgraded only at a later unlock |
+| Vault files copied today | A future quantum computer ("harvest now, decrypt later") | Secrets encrypted to a hybrid ML-KEM-768 + X25519 vault key; `vlt.age` wrapped with scrypt, already post-quantum ([[F54 Post-quantum vault key]]) | Copies of a format-2 vault taken before its upgrade stay exposed to such an attacker; a format-2 vault open elsewhere is upgraded only at a later unlock; a secret an older copy saves after the upgrade is encrypted to the old key (kept, encrypted to the new one, so it stays readable) until saved again |
 | Vault key in RAM | Memory dump, swap, core file | Encoded key in `memguard.LockedBuffer` | Parsed key and string copies on the Go heap (below) |
 | Passphrase in RAM | Same | Entries cleared on read; used only to unwrap `vlt.age`, then dropped ([[F11 Memory hygiene and honest docs]]) | Go strings reachable until GC |
 | Decrypted secrets in RAM | Same | Emptied and dereferenced on lock; byte buffers vlt owns zeroed ([[F11 Memory hygiene and honest docs]]) | Strings on the heap until GC, not overwritten; library-internal copies |
