@@ -155,10 +155,14 @@ func (o options) wrap(passphrase string, id *crypto.Identity) ([]byte, error) {
 // formatMarker is the JSON schema of vlt.json.
 type formatMarker struct {
 	Format int `json:"format"`
+	// Rewrite records that an upgrade has secrets left to rewrite from the
+	// old key to the new one (see migrate.go). Older vlt ignores it.
+	Rewrite bool `json:"rewrite,omitempty"`
 }
 
 // Exists reports whether location holds a vault: a wrapped key or legacy
-// sentinel, an in-progress migration, a format marker, or any secret file.
+// sentinel, an in-progress migration, a format marker, a retired key, or
+// any secret file.
 // A location for which Exists is true must be opened, never created over.
 // A missing directory is not an error; a location that is a file is
 // ErrNotAFolder. Any other error (permission denied on
@@ -185,7 +189,7 @@ func existsIn(fsys vaultFS) (bool, error) {
 	if info, err := fsys.Stat("."); err == nil && !info.IsDir() {
 		return false, ErrNotAFolder
 	}
-	for _, name := range []string{keyFile, migratingFile, formatFile} {
+	for _, name := range []string{keyFile, migratingFile, formatFile, retiredFile} {
 		_, err := fsys.Stat(name)
 		if err == nil {
 			return true, nil
@@ -267,14 +271,17 @@ func create(fsys vaultFS, loc Location, passphrase string, log *slog.Logger, o o
 	return s, nil
 }
 
-// Open unlocks the vault at location with passphrase. A vault in the current
-// format costs exactly one scrypt derivation. A format-2 vault (an X25519
-// vault key) is upgraded to a post-quantum key once Open holds its lock,
-// costing one more scrypt and a rewrite of every secret, once; while
-// another copy of vlt has it open it is left as it is, for a later unlock.
-// A legacy format-1 vault is migrated in place first, costing about one
-// scrypt per secret, once. An interrupted migration or upgrade is resumed,
-// and one that fails fails Open. Open returns ErrWrongPassphrase if the
+// Open unlocks the vault at location with passphrase, reading the vault key
+// from vlt.age. A vault in the current format costs exactly one scrypt
+// derivation. A format-2 vault (an X25519 vault key) is upgraded to a
+// post-quantum key once Open holds its lock, costing one more scrypt and a
+// rewrite of every secret, once (see migrate.go); while another copy of vlt
+// has it open it is left as it is, for a later unlock. An upgrade that
+// can't be made or finished is logged and left for a later unlock; it
+// fails Open only if ctx is cancelled. A legacy format-1 vault is migrated
+// in place first, costing about one scrypt per secret, once; an
+// interrupted one is resumed, and one that fails fails Open. Open returns
+// ErrWrongPassphrase if the
 // passphrase is incorrect, ErrVaultNotFound if the location holds no vault,
 // ErrKeyMissing if a vault has lost vlt.age, and ErrUnsupportedFormat for a
 // newer format. For a vault on a server it keeps the connection open until
@@ -305,30 +312,24 @@ func Open(ctx context.Context, location, passphrase string, log *slog.Logger, op
 }
 
 func open(ctx context.Context, fsys vaultFS, loc Location, passphrase string, log *slog.Logger, o options) (*Store, error) {
-	format, err := readFormat(fsys)
+	format, err := readMarker(fsys)
 	if err != nil {
 		return nil, fmt.Errorf("store.Open: %w", err)
 	}
-	if format > FormatVersion {
-		return nil, fmt.Errorf("store.Open: format %d: %w", format, ErrUnsupportedFormat)
+	if format.Format > FormatVersion {
+		return nil, fmt.Errorf("store.Open: format %d: %w", format.Format, ErrUnsupportedFormat)
 	}
 
-	if wrapped, err := fsys.ReadFile(migratingFile); err == nil {
-		s, err := resumeMigration(ctx, fsys, loc, passphrase, wrapped, log, o)
-		if !errors.Is(err, ErrWrongPassphrase) {
-			return s, err
-		}
-		// An older copy of vlt, which knows nothing of the migration, may
-		// have changed the passphrase in vlt.age since it began: unlock with
-		// vlt.age, and leave the migration for the passphrase it began with.
-		log.Info("the passphrase does not open the vault's migration; trying vlt.age", "location", loc.String())
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("store.Open: %w", err)
-	}
-
+	// The vault key is always read from vlt.age. vlt.migrating.age is used
+	// only to resume a format-1 migration, while vlt.age holds the legacy
+	// sentinel or is missing; with a key in vlt.age, it is a claim left by
+	// an upgrade, which upgradeKey removes.
 	data, err := fsys.ReadFile(keyFile)
 	if errors.Is(err, fs.ErrNotExist) {
-		return openWithoutKeyFile(ctx, fsys, loc, passphrase, format, log, o)
+		if staged, err := readMigrating(fsys); err != nil || staged != nil {
+			return resumeOrFail(ctx, fsys, loc, passphrase, staged, err, log, o)
+		}
+		return openWithoutKeyFile(ctx, fsys, loc, passphrase, format.Format, log, o)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("store.Open: %w", err)
@@ -346,13 +347,18 @@ func open(ctx context.Context, fsys vaultFS, loc Location, passphrase string, lo
 			return nil, fmt.Errorf("store.Open: %w", err)
 		}
 		s := newStore(id, fsys, loc, log, o)
+		s.wrappedKey = data
 		if id.PostQuantum() {
 			s.retired = loadRetired(fsys, id, log)
+			s.rewritePending = format.Rewrite
 		}
-		if format != formatOf(id) {
-			// vlt.json is missing or stale (lost, or not copied); restore it.
+		if format.Format != formatOf(id) {
+			// vlt.json is missing or stale (lost, or not copied, or an
+			// upgrade stopped just after its commit); restore it. After an
+			// upgrade, a rewrite may be left to do.
+			s.rewritePending = s.rewritePending || s.retired != nil
 			if err := s.writeFormatMarker(); err != nil {
-				id.Zero()
+				s.ZeroKey()
 				return nil, fmt.Errorf("store.Open: %w", err)
 			}
 		}
@@ -360,12 +366,34 @@ func open(ctx context.Context, fsys vaultFS, loc Location, passphrase string, lo
 
 	case string(plaintext) == legacySentinel:
 		crypto.Wipe(plaintext)
+		staged, err := readMigrating(fsys)
+		if err != nil || staged != nil {
+			return resumeOrFail(ctx, fsys, loc, passphrase, staged, err, log, o)
+		}
 		return beginMigration(ctx, fsys, loc, passphrase, log, o)
 
 	default:
 		crypto.Wipe(plaintext)
 		return nil, fmt.Errorf("store.Open: %w", fmt.Errorf("%s has unrecognised contents", keyFile))
 	}
+}
+
+// readMigrating returns vlt.migrating.age, or nil if there is none.
+func readMigrating(fsys vaultFS) ([]byte, error) {
+	staged, err := fsys.ReadFile(migratingFile)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	return staged, err
+}
+
+// resumeOrFail resumes the format-1 migration staged in vlt.migrating.age,
+// or returns the error reading it.
+func resumeOrFail(ctx context.Context, fsys vaultFS, loc Location, passphrase string, staged []byte, err error, log *slog.Logger, o options) (*Store, error) {
+	if err != nil {
+		return nil, fmt.Errorf("store.Open: %w", err)
+	}
+	return resumeMigration(ctx, fsys, loc, passphrase, staged, log, o)
 }
 
 // openWithoutKeyFile handles a directory that has no vlt.age. Format-1 vaults
@@ -484,8 +512,8 @@ func ChangeOf(err error) Change {
 // passphrase working. It returns nil once the change took effect, and
 // otherwise a *ChangeError that says whether the vault changed (ChangeOf):
 //
-//   - Unchanged for every failure before vlt.age is replaced: a format
-//     upgrade not yet finished, a wrong oldPass (ErrWrongPassphrase), ctx cancelled (checked just before the
+//   - Unchanged for every failure before vlt.age is replaced: a wrong
+//     oldPass (ErrWrongPassphrase), ctx cancelled (checked just before the
 //     write), the vault key zeroed by ZeroKey or Close (ErrClosed), a
 //     vlt.age that can't be read or holds another vault's key, a server
 //     that can't be reached or a connection lost before the rename is sent,
@@ -510,13 +538,6 @@ func (s *Store) ChangePassphrase(ctx context.Context, oldPass, newPass string) e
 // changePassphrase is ChangePassphrase's work. A vault key zeroed meanwhile
 // is ErrClosed.
 func (s *Store) changePassphrase(ctx context.Context, oldPass, newPass string) error {
-	// Finishing the migration would put back vlt.migrating.age, wrapped to
-	// the passphrase it began with.
-	if _, err := s.fs.Stat(migratingFile); err == nil {
-		return errMigrationUnfinished
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
 	data, err := s.fs.ReadFile(keyFile)
 	if err != nil {
 		return err
@@ -543,12 +564,14 @@ func (s *Store) changePassphrase(ctx context.Context, oldPass, newPass string) e
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return s.fs.WriteFileAtomic(keyFile, wrapped)
+	if err := s.fs.WriteFileAtomic(keyFile, wrapped); err != nil {
+		return err
+	}
+	// A claim left by an upgrade that stopped after its commit holds the
+	// vault key wrapped to the old passphrase; it must not outlive it.
+	s.removeStaleClaim()
+	return nil
 }
-
-// errMigrationUnfinished refuses a passphrase change or a move while
-// vlt.migrating.age exists.
-var errMigrationUnfinished = errors.New("the vault's format upgrade hasn't finished yet; lock the vault and unlock it again, then try again")
 
 // closedIfZeroed is ErrClosed for err if err says the vault key was zeroed
 // (the Store was closed, or its key zeroed, meanwhile), and err otherwise.
@@ -637,24 +660,31 @@ func sameKey(a, b *crypto.Identity) (bool, error) {
 
 // readFormat returns the format recorded in vlt.json, or 0 if absent.
 func readFormat(fsys vaultFS) (int, error) {
+	m, err := readMarker(fsys)
+	return m.Format, err
+}
+
+// readMarker returns vlt.json, or a zero marker if absent.
+func readMarker(fsys vaultFS) (formatMarker, error) {
+	var m formatMarker
 	data, err := fsys.ReadFile(formatFile)
 	if errors.Is(err, fs.ErrNotExist) {
-		return 0, nil
+		return m, nil
 	}
 	if err != nil {
-		return 0, err
+		return m, err
 	}
-	var m formatMarker
 	if err := json.Unmarshal(data, &m); err != nil {
-		return 0, fmt.Errorf("%w (in %s)", err, formatFile)
+		return m, fmt.Errorf("%w (in %s)", err, formatFile)
 	}
-	return m.Format, nil
+	return m, nil
 }
 
 // writeFormatMarker writes vlt.json for the format of this Store's vault
-// key: 3, or 2 for a legacy key that upgradeKey has yet to replace.
+// key: 3, or 2 for a legacy key that upgradeKey has yet to replace; and
+// whether an upgrade has secrets left to rewrite.
 func (s *Store) writeFormatMarker() error {
-	data, err := json.Marshal(formatMarker{Format: formatOf(s.id)})
+	data, err := json.Marshal(formatMarker{Format: formatOf(s.id), Rewrite: s.rewritePending && s.id.PostQuantum()})
 	if err != nil {
 		return fmt.Errorf("marshal format marker: %w", err)
 	}

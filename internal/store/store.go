@@ -63,6 +63,12 @@ type Store struct {
 	fs  vaultFS
 	loc Location
 	id  *crypto.Identity
+	// wrappedKey is vlt.age as this Store read or last wrote it, which an
+	// upgrade checks is still there before replacing it.
+	wrappedKey []byte
+	// rewritePending records that secrets are left to rewrite from the
+	// retired key (formatMarker.Rewrite).
+	rewritePending bool
 	// retired, if set, is the vault's previous, X25519 key, which a format
 	// upgrade replaced and keeps (see migrate.go): it reads files still
 	// encrypted to it. Nothing is encrypted to it.
@@ -423,11 +429,19 @@ func (s *Store) openSecret(file string, ciphertext []byte) (*Secret, error) {
 // decrypt decrypts a vault file: with the retired key if it has one and the
 // file is encrypted to an X25519 key, and with the vault key otherwise.
 func (s *Store) decrypt(ciphertext []byte) ([]byte, error) {
-	if s.retired != nil && hasStanza(ciphertext, "X25519") {
+	if hasStanza(ciphertext, "X25519") && s.id.PostQuantum() {
+		if s.retired == nil {
+			return nil, errNoRetiredKey
+		}
 		return crypto.Decrypt(s.retired, ciphertext)
 	}
 	return crypto.Decrypt(s.id, ciphertext)
 }
+
+// errNoRetiredKey marks a file encrypted to an X25519 key in a vault whose
+// key is post-quantum and that has no vlt.retired.age to read it with, as a
+// copy made by an older vlt after the upgrade has.
+var errNoRetiredKey = errors.New("the file is encrypted to the vault's previous key, and " + retiredFile + " is missing or can't be read; copy it from where the vault was before it was moved")
 
 // errInvalidSecret marks a file that decrypts and parses but holds no
 // usable secret.
@@ -441,10 +455,9 @@ var errMisplaced = errors.New("file holds a secret from another place in the vau
 // files, the retired key (vlt.retired.age, after a format upgrade), and
 // last the wrapped vault key into the vault location dest (local, or on a
 // server). A vault kept inside this one's folder is not one of its groups,
-// so it is left behind. The lock file belongs to this location, so it is
-// not copied. While a format upgrade is unfinished (vlt.migrating.age
-// exists), CopyTo refuses, before touching dest: vlt.age still holds the
-// old key, which reads only some of the secrets.
+// so it is left behind. An open Store never has a migration in progress,
+// and vlt.migrating.age is never needed to read the vault, so it is not
+// copied; the lock file belongs to this location, so it is not either.
 //
 // vlt.age goes last so that a copy stopped part-way (cancelled, or a lost
 // connection) never looks like a whole vault: opening it reports
@@ -455,11 +468,6 @@ var errMisplaced = errors.New("file holds a secret from another place in the vau
 // vault's files would make its secrets unrecoverable; so is one where
 // another vault's vlt.age appears during the copy.
 func (s *Store) CopyTo(ctx context.Context, dest string) error {
-	if _, err := s.fs.Stat(migratingFile); err == nil {
-		return fmt.Errorf("store.CopyTo: %w", errMigrationUnfinished)
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("store.CopyTo: %w", err)
-	}
 	dst, loc, err := openLocation(ctx, dest, s.opts)
 	if err != nil {
 		return fmt.Errorf("store.CopyTo: %w", err)

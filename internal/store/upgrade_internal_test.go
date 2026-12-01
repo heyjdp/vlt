@@ -61,10 +61,9 @@ func TestUpgrade_UpgradeLeavesNestedVaultAndUnreadableFilesAlone(t *testing.T) {
 	s := openAt(t, dir, withKDFCounter(&derivations))
 	assertReadable(t, s, "a")
 	assertPostQuantum(t, dir, rels)
-	// Unlock, wrapping the new key, and trying the passphrase on the nested
-	// vlt.age; files no passphrase can read are not tried.
-	if derivations != 3 {
-		t.Errorf("%d scrypt derivations; want 3", derivations)
+	// Unlock and wrapping the new key; the rewrite needs none.
+	if derivations != 2 {
+		t.Errorf("%d scrypt derivations; want 2", derivations)
 	}
 	if !bytes.Equal(nestedKeyBefore, fileBytes(t, filepath.Join(nested, keyFile))) {
 		t.Error("nested vlt.age rewritten")
@@ -72,8 +71,8 @@ func TestUpgrade_UpgradeLeavesNestedVaultAndUnreadableFilesAlone(t *testing.T) {
 	if !bytes.Equal(nestedSecretBefore, fileBytes(t, filepath.Join(nested, "n.age"))) {
 		t.Error("nested secret rewritten")
 	}
-	if got := len(s.SkippedFiles()); got != 3 {
-		t.Errorf("skipped %v; want nested vlt.age, nested secret, junk", s.SkippedFiles())
+	if junk := fileBytes(t, filepath.Join(dir, "work", "junk.age")); string(junk) != "not age" {
+		t.Error("junk rewritten")
 	}
 }
 
@@ -141,30 +140,38 @@ func TestUpgrade_CancelledUpgradeFailsOpenAndResumes(t *testing.T) {
 	assertPostQuantum(t, dir, rels)
 }
 
-func TestUpgrade_ResumeRefusesWhenVltAgeHoldsADifferentPQKey(t *testing.T) {
+func TestUpgrade_ALeftoverStagedKeyNeverOverridesVltAge(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	writeFormat2(t, dir, "a")
-	for _, f := range []string{keyFile, migratingFile} {
-		k, err := crypto.GenerateIdentity()
-		if err != nil {
-			t.Fatal(err)
-		}
-		w, err := crypto.WrapIdentity(internalPass, k, 10)
-		k.Zero()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, f), w, 0o600); err != nil {
-			t.Fatal(err)
-		}
+	s := openAt(t, dir)
+	ours := mustPublicKey(t, s.id)
+	s.Close()
+	<-s.Closed()
+	other, err := crypto.GenerateIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Zero()
+	w, err := crypto.WrapIdentity(internalPass, other, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, migratingFile), w, 0o600); err != nil {
+		t.Fatal(err)
 	}
 	before := fileBytes(t, filepath.Join(dir, keyFile))
-	if _, err := Open(context.Background(), dir, internalPass, quiet(), WithWorkFactor(10)); err == nil {
-		t.Fatal("resume must refuse to replace a different post-quantum key")
+
+	again := openAt(t, dir)
+	if mustPublicKey(t, again.id) != ours {
+		t.Fatal("the vault opened with the staged key")
 	}
+	assertReadable(t, again, "a")
 	if !bytes.Equal(before, fileBytes(t, filepath.Join(dir, keyFile))) {
 		t.Fatal("vlt.age was replaced")
+	}
+	if _, err := os.Stat(filepath.Join(dir, migratingFile)); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the leftover %s should be removed: %v", migratingFile, err)
 	}
 }
 
@@ -236,7 +243,7 @@ func (f keySwapFails) WriteFileAtomic(name string, data []byte) error {
 	return f.vaultFS.WriteFileAtomic(name, data)
 }
 
-func TestUpgrade_FailedKeySwapKeepsTheNewKeyToResumeWith(t *testing.T) {
+func TestUpgrade_AFailedKeySwapLeavesTheOldKeyAndUpgradesNextTime(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	rels := writeFormat2(t, dir, "a", "b")
@@ -246,36 +253,30 @@ func TestUpgrade_FailedKeySwapKeepsTheNewKeyToResumeWith(t *testing.T) {
 		t.Fatalf("a failed key swap must not lock the vault: %v", err)
 	}
 	assertReadable(t, failed, "a", "b")
+	if failed.id.PostQuantum() {
+		t.Error("without the swap, this copy stays on the old key")
+	}
 	failed.Close()
 	<-failed.Closed()
-	if _, err := os.Stat(filepath.Join(dir, migratingFile)); err != nil {
-		t.Fatalf("%s must survive a failed key swap: %v", migratingFile, err)
+	if _, err := os.Stat(filepath.Join(dir, migratingFile)); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("a failed swap should withdraw its claim: %v", err)
 	}
 	s := openAt(t, dir)
 	assertReadable(t, s, "a", "b")
 	assertPostQuantum(t, dir, rels)
 }
 
-// upgradeRace plants another copy's vlt.migrating.age as soon as this copy
-// writes its lock: after open looked for one, before upgradeKey writes its own.
+// upgradeRace plants another copy's vlt.migrating.age just before this copy
+// claims the upgrade.
 type upgradeRace struct {
 	vaultFS
 	planted []byte
 }
 
-func (f upgradeRace) plant(name string) {
-	if name == lockFile {
+func (f upgradeRace) WriteFileExclusive(name string, data []byte) error {
+	if name == migratingFile {
 		_ = f.vaultFS.WriteFileExclusive(migratingFile, f.planted)
 	}
-}
-
-func (f upgradeRace) WriteFileAtomic(name string, data []byte) error {
-	f.plant(name)
-	return f.vaultFS.WriteFileAtomic(name, data)
-}
-
-func (f upgradeRace) WriteFileExclusive(name string, data []byte) error {
-	f.plant(name)
 	return f.vaultFS.WriteFileExclusive(name, data)
 }
 
@@ -304,12 +305,14 @@ func TestUpgrade_UpgradeNeverOverwritesAnotherCopysNewKey(t *testing.T) {
 	mine.Close()
 	<-mine.Closed()
 	if !bytes.Equal(planted, fileBytes(t, filepath.Join(dir, migratingFile))) {
-		t.Fatal("the other copy's new key was overwritten")
+		t.Fatal("the other copy's claim was overwritten")
 	}
+	// The claim never became the vault key: a later unlock holding the lock
+	// treats it as stale and upgrades with a key of its own.
 	s := openAt(t, dir)
 	assertReadable(t, s, "a")
-	if pub, _ := s.id.PublicKey(); pub != mustPublicKey(t, theirs) {
-		t.Fatal("resume did not finish with the other copy's key")
+	if !s.id.PostQuantum() || mustPublicKey(t, s.id) == mustPublicKey(t, theirs) {
+		t.Fatal("the next unlock should upgrade with its own key")
 	}
 }
 
@@ -369,4 +372,45 @@ func TestUpgrade_ResumeWithVltAgeMissing(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertPostQuantum(t, dir, []string{"work/a.age"})
+}
+
+// commitRace replaces vlt.age just after this copy keeps the old key, as
+// another copy committing its own upgrade at that moment would.
+type commitRace struct {
+	vaultFS
+	theirs []byte
+}
+
+func (f commitRace) WriteFileAtomic(name string, data []byte) error {
+	err := f.vaultFS.WriteFileAtomic(name, data)
+	if name == retiredFile {
+		_ = f.vaultFS.WriteFileAtomic(keyFile, f.theirs)
+	}
+	return err
+}
+
+func TestUpgrade_AbandonsItsCommitIfVltAgeChangesJustBefore(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeFormat2(t, dir, "a")
+	theirKey, err := crypto.GenerateIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer theirKey.Zero()
+	theirs, err := crypto.WrapIdentity(internalPass, theirKey, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	s := openAt(t, dir, withFS(func(f vaultFS) vaultFS { return commitRace{vaultFS: f, theirs: theirs} }))
+	if s.id.PostQuantum() {
+		t.Error("this copy committed over another copy's upgrade")
+	}
+	if !bytes.Equal(theirs, fileBytes(t, filepath.Join(dir, keyFile))) {
+		t.Fatal("the other copy's vlt.age was replaced")
+	}
+	if _, err := os.Stat(filepath.Join(dir, migratingFile)); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("an abandoned upgrade should withdraw its claim: %v", err)
+	}
 }

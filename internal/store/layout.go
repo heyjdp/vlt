@@ -150,11 +150,11 @@ func isGroupDir(e fs.DirEntry) bool {
 }
 
 // hasVaultMarker reports whether a directory with these entries holds a
-// format marker or a migration in progress. Neither name can be a secret's
+// format marker, a migration in progress or a retired key. Neither name can be a secret's
 // file, so such a directory is a vault, never a group.
 func hasVaultMarker(entries []fs.DirEntry) bool {
 	for _, e := range entries {
-		if e.Name() == formatFile || e.Name() == migratingFile {
+		if e.Name() == formatFile || e.Name() == migratingFile || e.Name() == retiredFile {
 			return true
 		}
 	}
