@@ -382,8 +382,10 @@ func open(ctx context.Context, fsys vaultFS, loc Location, passphrase string, lo
 		s.wrappedKey = data
 		unconfirmed, err := readOptional(fsys, unconfirmedFile)
 		if err != nil {
-			s.ZeroKey()
-			return nil, fmt.Errorf("store.Open: %w", err)
+			// Not knowing doesn't stop the unlock: an upgrade's exclusive
+			// write of it fails, and a confirmation waits.
+			log.Warn("cannot read "+unconfirmedFile, "err", err)
+			unconfirmed = nil
 		}
 		switch {
 		case id.PostQuantum():
@@ -630,18 +632,22 @@ func (s *Store) changePassphrase(ctx context.Context, oldPass, newPass string) e
 	if !s.unchanged(keyFile, data) {
 		return errKeyFileChanged
 	}
-	if err := s.fs.WriteFileAtomic(keyFile, wrapped); err != nil {
+	moved, err := s.moveUnconfirmed(wrapped)
+	if err != nil {
 		return err
+	}
+	if err := s.fs.WriteFileAtomic(keyFile, wrapped); err != nil {
+		return s.unmoveUnconfirmed(moved, data, err)
 	}
 	// A claim left by an upgrade that stopped after its commit holds the
 	// vault key wrapped to the old passphrase; it must not outlive it.
 	s.removeStaleClaim()
-	s.moveUnconfirmed(wrapped)
 	return nil
 }
 
-// errRestorePending refuses a passphrase change while an upgrade's key is
-// still to be written back to vlt.age (see Store.restoreKey).
+// errRestorePending refuses a passphrase change, and a save that would use
+// a key vlt.age doesn't hold, while an upgrade's key is still to be written
+// back to vlt.age (see Store.restoreKey).
 var errRestorePending = errors.New("an older copy of vlt put the vault's previous key back after its upgrade, and this copy hasn't finished putting the new key back; quit older copies, lock the vault, unlock it again and try again")
 
 // errKeyFileChanged refuses a passphrase change when vlt.age changed while

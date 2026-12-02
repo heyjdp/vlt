@@ -329,7 +329,10 @@ func (s *Store) commitNewKey(passphrase string) bool {
 	}
 	if err := s.fs.WriteFileAtomic(keyFile, wrapped); err != nil {
 		// If it was replaced after all (a lost reply), this Store's saves
-		// with the old key are still read with the kept one.
+		// with the old key are still read with the kept one, and the new
+		// key must stay in vlt.unconfirmed.age: the next unlock then finds
+		// it in one file or the other, and finishes the upgrade with it.
+		keptUnconfirmed = false
 		return abandon("cannot replace vlt.age", err)
 	}
 
@@ -371,6 +374,12 @@ func (s *Store) holdUnconfirmed(passphrase string, data []byte) {
 		return
 	}
 	s.unconfirmed = next
+	if _, err := s.fs.Stat(retiredFile); errors.Is(err, fs.ErrNotExist) {
+		// Lost (or not copied): the old key is the one in vlt.age, and
+		// restoreUpgrade keeps it again.
+		s.undone, s.restoreKey, s.rekeepRetired = false, data, true
+		return
+	}
 	retired := loadRetired(s.fs, next, s.log)
 	if retired == nil {
 		return
@@ -422,6 +431,16 @@ func (s *Store) restoreUpgrade() bool {
 		s.log.Warn("vault key upgrade not put back: vlt.age changed since unlock", "location", s.loc.String())
 		return false
 	}
+	if s.rekeepRetired {
+		retired, err := crypto.WrapIdentityToKey(s.unconfirmed, s.id)
+		if err == nil {
+			err = s.fs.WriteFileAtomic(retiredFile, retired)
+		}
+		if err != nil {
+			s.log.Warn("vault key upgrade not put back: cannot keep the old key", "location", s.loc.String(), "err", err)
+			return false
+		}
+	}
 	if err := s.fs.WriteFileAtomic(keyFile, s.restoreKey); err != nil {
 		// If it was replaced after all (a lost reply), what this Store
 		// saves with the old key is read with the retired one.
@@ -443,11 +462,21 @@ func (s *Store) restoreUpgrade() bool {
 }
 
 // confirmUpgrade removes vlt.unconfirmed.age once its upgrade committed at
-// least confirmAfter ago (or at a time not recorded): this later unlock
-// found the post-quantum key still in vlt.age, so no older copy's write
-// put the old key back.
+// least confirmAfter ago: this later unlock found the post-quantum key
+// still in vlt.age, so no older copy's write put the old key back. A time
+// not recorded is recorded, and the wait starts from it.
 func (s *Store) confirmUpgrade() {
-	if s.upgradedAt != nil && s.opts.clock().Sub(*s.upgradedAt) < confirmAfter {
+	if s.upgradedAt == nil {
+		// Not recorded (vlt.json couldn't be written at the commit, or was
+		// lost): the hour starts now.
+		now := s.opts.clock()
+		s.upgradedAt = &now
+		if err := s.writeFormatMarker(); err != nil {
+			s.log.Warn("cannot record the vault's format", "err", err)
+		}
+		return
+	}
+	if s.opts.clock().Sub(*s.upgradedAt) < confirmAfter {
 		return
 	}
 	if err := s.fs.Remove(unconfirmedFile); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -461,20 +490,51 @@ func (s *Store) confirmUpgrade() {
 	s.log.Info("vault key upgrade confirmed", "location", s.loc.String())
 }
 
-// moveUnconfirmed replaces vlt.unconfirmed.age, if there is one, with
-// wrapped, the vault key under the passphrase ChangePassphrase just set,
-// so that the old passphrase opens neither file. One that can't be
-// replaced is removed, giving up the way back from an older copy's write.
-func (s *Store) moveUnconfirmed(wrapped []byte) {
-	if _, err := s.fs.Stat(unconfirmedFile); err != nil {
-		return
+// moveUnconfirmed replaces vlt.unconfirmed.age, if there is one and this
+// Store holds the post-quantum key, with wrapped, the vault key under the
+// passphrase ChangePassphrase is about to set, so that the old passphrase
+// will open neither file; and reports whether it did. It runs before
+// vlt.age is replaced, so that a change cut short in between leaves the
+// new passphrase opening the file, which then finishes the change, never
+// the old one undoing it. One that can't be replaced is removed, giving up
+// the way back from an older copy's write; one that can't be removed
+// either refuses the change. A Store on an X25519 key leaves it alone: it
+// is another copy's upgrade, which vlt.age no longer holds if that copy
+// committed after this one read it.
+func (s *Store) moveUnconfirmed(wrapped []byte) (bool, error) {
+	if !s.id.PostQuantum() {
+		return false, nil
 	}
-	if err := s.fs.WriteFileAtomic(unconfirmedFile, wrapped); err == nil {
-		return
+	if _, err := s.fs.Stat(unconfirmedFile); errors.Is(err, fs.ErrNotExist) {
+		return false, nil
 	}
-	if err := s.fs.Remove(unconfirmedFile); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		s.log.Warn(unconfirmedFile+" still holds the vault key under the old passphrase", "err", err)
+	err := s.fs.WriteFileAtomic(unconfirmedFile, wrapped)
+	if err == nil {
+		return true, nil
 	}
+	if writeUncertain(err) {
+		return false, err
+	}
+	if rmErr := s.fs.Remove(unconfirmedFile); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
+		return false, fmt.Errorf("%s holds the vault key under the old passphrase and can't be replaced: %w", unconfirmedFile, err)
+	}
+	s.log.Warn("cannot move "+unconfirmedFile+" to the new passphrase; removed it", "err", err)
+	return false, nil
+}
+
+// unmoveUnconfirmed puts vlt.unconfirmed.age back to data, vlt.age as it
+// still is, after replacing vlt.age failed with err, if moveUnconfirmed
+// moved it. If that fails too, the change is reported uncertain: the new
+// passphrase opens the file, and the next unlock with it finishes the
+// change.
+func (s *Store) unmoveUnconfirmed(moved bool, data []byte, err error) error {
+	if !moved || writeUncertain(err) {
+		return err
+	}
+	if putErr := s.fs.WriteFileAtomic(unconfirmedFile, data); putErr != nil {
+		return uncertainWriteError{err: fmt.Errorf("%w; and %s, already under the new passphrase, can't be put back: %w", err, unconfirmedFile, putErr)}
+	}
+	return err
 }
 
 // unchanged reports whether the vault-level file name holds exactly data.

@@ -88,6 +88,9 @@ type Store struct {
 	// undone records that vlt.age holds an X25519 key again after an
 	// upgrade, and this Store can't put the upgrade's key back (ErrUpgradeUndone).
 	undone bool
+	// rekeepRetired records that vlt.retired.age is missing, and
+	// restoreUpgrade writes it again from the key in vlt.age.
+	rekeepRetired bool
 	// confirmPending records that vlt.unconfirmed.age is left to remove
 	// once a later unlock holding the lock finds the post-quantum key in
 	// vlt.age, upgradedAt (if set) at least confirmAfter ago.
@@ -219,6 +222,11 @@ func (s *Store) Update(ctx context.Context, secret *Secret) error {
 // seal sets the secret's group label, stamps its timestamps, and returns its
 // ciphertext. The caller has already validated and trimmed the name.
 func (s *Store) seal(secret *Secret) ([]byte, error) {
+	if s.restoreKey != nil && s.id.PostQuantum() {
+		// vlt.age holds an X25519 key this Store doesn't have: copies
+		// holding it couldn't read what this one saved.
+		return nil, errRestorePending
+	}
 	secret.Group = GroupLabel(secret.Group)
 	secret.ModifiedAt = time.Now().UTC()
 	if secret.CreatedAt.IsZero() {
@@ -474,7 +482,7 @@ func (s *Store) decrypt(ciphertext []byte) ([]byte, error) {
 // copy's change reads them all and finishes the upgrade, returning the
 // vault to that passphrase. ChangePassphrase returns it too, unchanged,
 // since a new passphrase would lose the way back. See Store.UpgradeUndone.
-var ErrUpgradeUndone = errors.New("an older copy of vlt undid this vault's upgrade to a post-quantum key when it changed the passphrase; to read the secrets saved since, quit older copies and unlock with the passphrase from before that change")
+var ErrUpgradeUndone = errors.New("an older copy of vlt undid this vault's upgrade to a post-quantum key; if it changed the passphrase, quit older copies and unlock with the passphrase from before that change to read the secrets saved since")
 
 // errNoRetiredKey marks a file encrypted to an X25519 key in a vault whose
 // key is post-quantum and that has no vlt.retired.age to read it with, as a

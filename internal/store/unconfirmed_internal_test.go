@@ -424,3 +424,49 @@ func TestUpgrade_AbandonsItsCommitIfTheUnconfirmedKeyIsReplacedJustBefore(t *tes
 	}
 	assertReadable(t, s, "a")
 }
+
+func TestOpen_RecoversAnUndoneUpgradeWhoseRetiredKeyWasLost(t *testing.T) {
+	t.Parallel()
+	dir, oldKey := upgradedVault(t)
+	revert(t, dir, oldKey, internalPass, true)
+	writeSecretsTo(t, dir, oldKey, "d")
+	if err := os.Remove(filepath.Join(dir, retiredFile)); err != nil {
+		t.Fatal(err)
+	}
+
+	s := openAt(t, dir)
+	assertReadable(t, s, "a", "b", "c", "d")
+	if s.UpgradeUndone() {
+		t.Error("an upgrade that could be put back is reported undone")
+	}
+	s.Close()
+	<-s.Closed()
+	assertPostQuantum(t, dir, []string{"work/a.age", "work/b.age", "work/c.age", "work/d.age"})
+	assertRetiredHolds(t, dir, oldKey)
+}
+
+func TestUpgrade_AFailedKeySwapKeepsTheNewKeyForTheNextUnlock(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	rels := writeFormat2(t, dir, "a")
+	s := openAt(t, dir, withFS(func(f vaultFS) vaultFS { return keySwapFails{f} }))
+	if s.id.PostQuantum() {
+		t.Fatal("the upgrade committed although vlt.age couldn't be replaced")
+	}
+	s.Close()
+	<-s.Closed()
+	kept, err := crypto.UnwrapIdentity(internalPass, fileBytes(t, filepath.Join(dir, unconfirmedFile)))
+	if err != nil {
+		t.Fatalf("%s doesn't hold the new key: %v", unconfirmedFile, err)
+	}
+	defer kept.Zero()
+
+	again := openAt(t, dir)
+	if mustPublicKey(t, again.id) != mustPublicKey(t, kept) {
+		t.Error("the next unlock didn't finish the upgrade with the key it kept")
+	}
+	assertReadable(t, again, "a")
+	again.Close()
+	<-again.Closed()
+	assertPostQuantum(t, dir, rels)
+}
