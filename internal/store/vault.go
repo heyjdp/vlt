@@ -621,14 +621,23 @@ func (s *Store) changePassphrase(ctx context.Context, oldPass, newPass string) e
 	// A claim left by an upgrade that stopped after its commit holds the
 	// vault key wrapped to the old passphrase; it must not outlive it.
 	s.removeStaleClaim()
-	if !s.id.PostQuantum() {
-		// An upgrade writes its key copy before its commit: one there now
-		// means another copy may have committed just before this write,
-		// which then put the old key back, and its key copy's passphrase
-		// would undo this change.
-		if _, err := s.fs.Stat(keyCopyFile); !errors.Is(err, fs.ErrNotExist) {
-			return uncertainWriteError{err: ErrUpgradedMeanwhile}
+	if s.id.PostQuantum() {
+		// A key copy that appeared after moveKeyCopy looked (an abandoned
+		// upgrade writing its copy back) holds the key under the old
+		// passphrase: it takes the new one too.
+		if _, err := s.fs.Stat(keyCopyFile); err == nil && !s.unchanged(keyCopyFile, wrapped) {
+			if err := s.fs.WriteFileAtomic(keyCopyFile, wrapped); err != nil {
+				return uncertainWriteError{err: fmt.Errorf("%s may still hold the vault key under the old passphrase: %w", keyCopyFile, err)}
+			}
 		}
+		return nil
+	}
+	// An upgrade writes its key copy before its commit: one there now means
+	// another copy may have committed just before this write, which then
+	// put the old key back, and its key copy's passphrase would undo this
+	// change.
+	if _, err := s.fs.Stat(keyCopyFile); !errors.Is(err, fs.ErrNotExist) {
+		return uncertainWriteError{err: ErrUpgradedMeanwhile}
 	}
 	return nil
 }
@@ -713,6 +722,15 @@ func (s *Store) SkippedFiles() []string {
 // changed. See ErrUpgradeUndone for how to recover them.
 func (s *Store) UpgradeUndone() bool {
 	return s.undone
+}
+
+// UpgradeBlockedBy returns, when the upgrade is undone because a secret
+// file is encrypted to an X25519 key other than the one the upgrade
+// replaced, that file, relative to the vault; otherwise "". vlt won't put
+// the upgrade back over vlt.age, which may be the only file holding that
+// key.
+func (s *Store) UpgradeBlockedBy() string {
+	return s.undoneBy
 }
 
 // loadRetired returns the vault's previous key, kept in vlt.retired.age

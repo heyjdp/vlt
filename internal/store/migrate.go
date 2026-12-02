@@ -312,9 +312,17 @@ func (s *Store) commitNewKey(passphrase string) bool {
 				s.log.Warn("cannot remove "+keyCopyFile, "err", err)
 			}
 			// Another copy may have put this key in vlt.age just before
-			// the removal; it then needs its copy back.
+			// the removal; it then needs its copy back. If vlt.age changed
+			// again meanwhile (a passphrase change that found no key copy
+			// to move), the copy, under the old passphrase, goes again.
 			if s.unchanged(keyFile, wrapped) {
-				if err := s.fs.WriteFileExclusive(keyCopyFile, wrapped); err != nil && !errors.Is(err, fs.ErrExist) {
+				err := s.fs.WriteFileExclusive(keyCopyFile, wrapped)
+				switch {
+				case err == nil && !s.unchanged(keyFile, wrapped) && s.unchanged(keyCopyFile, wrapped):
+					if err := s.fs.Remove(keyCopyFile); err != nil && !errors.Is(err, fs.ErrNotExist) {
+						s.log.Warn("cannot remove "+keyCopyFile, "err", err)
+					}
+				case err != nil && !errors.Is(err, fs.ErrExist):
 					s.log.Warn("cannot keep a copy of the vault key", "err", err)
 				}
 			}
@@ -475,7 +483,7 @@ func (s *Store) restoreUpgrade(ctx context.Context) (bool, error) {
 			// vlt.age, which this Store can't open, may hold a key other
 			// than the retired one, with secrets on it: it must not be
 			// replaced.
-			s.undone = true
+			s.undone, s.undoneBy = true, blocking
 			s.log.Warn("vault key upgrade not put back: a secret on an X25519 key isn't on the key the upgrade replaced",
 				"location", s.loc.String(), "path", blocking)
 			return false, nil
@@ -565,8 +573,9 @@ func (s *Store) unmoveKeyCopy(moved bool, data []byte, err error) error {
 
 // unreadableToRetired returns the first secret file encrypted to an X25519
 // key that this Store's X25519 key (s.id) isn't a recipient of, or "" if
-// there is none. Only headers are checked, so a file damaged after its
-// header doesn't count. An error means it couldn't tell.
+// there is none. Only headers are checked; a file no key could read (its
+// header damaged, or cut short) doesn't count, since replacing vlt.age
+// loses nothing of it. An error means it couldn't tell.
 func (s *Store) unreadableToRetired(ctx context.Context) (string, error) {
 	paths, err := secretFiles(s.fs)
 	if err != nil {
@@ -580,8 +589,8 @@ func (s *Store) unreadableToRetired(ctx context.Context) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if hasStanza(data, "X25519") && crypto.Unwraps(s.id, data) != nil {
-			return path, nil //nolint:nilerr // a file the key can't unwrap is the answer, not a failure to tell
+		if hasStanza(data, "X25519") && errors.Is(crypto.Unwraps(s.id, data), crypto.ErrNotRecipient) {
+			return path, nil
 		}
 	}
 	return "", nil

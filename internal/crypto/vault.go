@@ -2,6 +2,7 @@ package crypto
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 
@@ -59,16 +60,29 @@ func encryptTo(r age.Recipient, plaintext []byte) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+// ErrNotRecipient is returned by Unwraps for a file whose header holds the
+// file key for other recipients only.
+var ErrNotRecipient = errors.New("not a recipient of the file")
+
 // Unwraps reports, as a nil error, whether id is a recipient of the age
-// file ciphertext: whether it unwraps the file key in its header. The body
-// is not read, so a file cut short or damaged after its header passes.
+// file ciphertext: whether it unwraps the file key in its header. It
+// returns ErrNotRecipient if the header has no stanza id unwraps, and
+// another error for a file it can't tell about (a damaged header, or one
+// cut short before the body's nonce). The rest of the body is not read, so
+// a file damaged after that passes.
 func Unwraps(id *Identity, ciphertext []byte) error {
 	identity, err := id.identity()
 	if err != nil {
 		return fmt.Errorf("crypto.Unwraps: %w", err)
 	}
-	if _, err := age.Decrypt(bytes.NewReader(ciphertext), identity); err != nil {
+	_, err = age.Decrypt(bytes.NewReader(ciphertext), identity)
+	var noMatch *age.NoIdentityMatchError
+	switch {
+	case err == nil:
+		return nil
+	case errors.As(err, &noMatch):
+		return fmt.Errorf("crypto.Unwraps: %w: %w", ErrNotRecipient, err)
+	default:
 		return fmt.Errorf("crypto.Unwraps: %w", err)
 	}
-	return nil
 }

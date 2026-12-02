@@ -605,7 +605,7 @@ func TestPassphraseChangeFailure(t *testing.T) {
 		},
 		{
 			"an upgrade committed meanwhile", changeFailed(store.MaybeChanged, store.ErrUpgradedMeanwhile),
-			"Lock the vault and unlock it with your current passphrase, then change the passphrase again.", "try the new one",
+			"Unlock the vault with your current passphrase (locking it first if it is open), then change the passphrase again.", "try the new one",
 		},
 		{
 			"another error", changeFailed(store.Unchanged, errors.New("disk full")),

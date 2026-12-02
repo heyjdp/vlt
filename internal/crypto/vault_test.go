@@ -273,3 +273,23 @@ func TestUnwraps_ChecksTheHeaderOnly(t *testing.T) {
 		t.Error("Unwraps with another key = nil; want an error")
 	}
 }
+
+func TestUnwraps_TellsAnotherRecipientFromAFileNoOneCanRead(t *testing.T) {
+	t.Parallel()
+
+	id := newID(t)
+	ciphertext, err := crypto.Encrypt(id, []byte("x"))
+	if err != nil {
+		t.Fatalf("Encrypt: %v", err)
+	}
+	if err := crypto.Unwraps(newID(t), ciphertext); !errors.Is(err, crypto.ErrNotRecipient) {
+		t.Errorf("Unwraps with another key = %v; want ErrNotRecipient", err)
+	}
+	// Cut inside the body's nonce: nobody can read it, but it is not
+	// another recipient's either.
+	header, _, _ := bytes.Cut(ciphertext, []byte("\n---"))
+	end := len(header) + bytes.IndexByte(ciphertext[len(header)+1:], '\n') + 2
+	if err := crypto.Unwraps(id, ciphertext[:end+4]); err == nil || errors.Is(err, crypto.ErrNotRecipient) {
+		t.Errorf("Unwraps on a file cut inside its nonce = %v; want an error other than ErrNotRecipient", err)
+	}
+}

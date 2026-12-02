@@ -7,15 +7,16 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 )
 
-// r7tWithForeignSecret builds the vault openKeyCopy guards: an older copy
+// withForeignSecret builds the vault openKeyCopy guards: an older copy
 // put another X25519 key than the retired one in vlt.age, under
 // theirPass, and saved "d" with it. vlt.age is the only file holding that
 // key. It returns the folder and vlt.age's bytes.
-func r7tWithForeignSecret(t *testing.T, theirPass string) (dir string, keyBefore []byte) {
+func withForeignSecret(t *testing.T, theirPass string) (dir string, keyBefore []byte) {
 	t.Helper()
 	dir, oldKey := upgradedVault(t)
 	oldKey.Zero()
@@ -26,9 +27,9 @@ func r7tWithForeignSecret(t *testing.T, theirPass string) (dir string, keyBefore
 	return dir, fileBytes(t, filepath.Join(dir, keyFile))
 }
 
-// r7tAssertForeignSecretKept checks that vlt.age still holds keyBefore and
+// assertForeignSecretKept checks that vlt.age still holds keyBefore and
 // that theirPass still reads "d".
-func r7tAssertForeignSecretKept(t *testing.T, dir, theirPass string, keyBefore []byte) {
+func assertForeignSecretKept(t *testing.T, dir, theirPass string, keyBefore []byte) {
 	t.Helper()
 	if !bytes.Equal(keyBefore, fileBytes(t, filepath.Join(dir, keyFile))) {
 		t.Fatal("vlt.age, the only file holding the key \"d\" is on, was replaced")
@@ -75,7 +76,7 @@ func TestOpen_WithTheEarlierPassphraseSavesOnceTheUpgradeIsBack(t *testing.T) {
 func TestOpen_WithTheEarlierPassphraseReportsTheUpgradeUndoneOverAnotherX25519Key(t *testing.T) {
 	t.Parallel()
 	const theirPass = "their-new-passphrase"
-	dir, keyBefore := r7tWithForeignSecret(t, theirPass)
+	dir, keyBefore := withForeignSecret(t, theirPass)
 
 	s := openAt(t, dir)
 	if s.id.PostQuantum() {
@@ -84,22 +85,25 @@ func TestOpen_WithTheEarlierPassphraseReportsTheUpgradeUndoneOverAnotherX25519Ke
 	if !s.UpgradeUndone() {
 		t.Error("UpgradeUndone = false; want true: the upgrade can't be put back")
 	}
+	if got := s.UpgradeBlockedBy(); got == "" || !strings.HasPrefix(got, "work/") {
+		t.Errorf("UpgradeBlockedBy = %q; want the secret file on the other key", got)
+	}
 	if err := s.ChangePassphrase(context.Background(), internalPass, "a-new-passphrase"); !errors.Is(err, ErrUpgradeUndone) || ChangeOf(err) != Unchanged {
 		t.Errorf("ChangePassphrase = %v; want ErrUpgradeUndone, unchanged", err)
 	}
 	s.Close()
 	<-s.Closed()
-	r7tAssertForeignSecretKept(t, dir, theirPass, keyBefore)
+	assertForeignSecretKept(t, dir, theirPass, keyBefore)
 }
 
-// r7tReadFails fails every ReadFile of name, counting the attempts.
-type r7tReadFails struct {
+// readFails fails every ReadFile of name, counting the attempts.
+type readFails struct {
 	vaultFS
 	name  string
 	tries *atomic.Int32
 }
 
-func (f r7tReadFails) ReadFile(name string) ([]byte, error) {
+func (f readFails) ReadFile(name string) ([]byte, error) {
 	if name == f.name {
 		f.tries.Add(1)
 		return nil, errors.New("injected: permission denied")
@@ -107,14 +111,14 @@ func (f r7tReadFails) ReadFile(name string) ([]byte, error) {
 	return f.vaultFS.ReadFile(name)
 }
 
-// r7tReadDirFails fails every ReadDir of name, counting the attempts.
-type r7tReadDirFails struct {
+// readDirFails fails every ReadDir of name, counting the attempts.
+type readDirFails struct {
 	vaultFS
 	name  string
 	tries *atomic.Int32
 }
 
-func (f r7tReadDirFails) ReadDir(name string) ([]fs.DirEntry, error) {
+func (f readDirFails) ReadDir(name string) ([]fs.DirEntry, error) {
 	if name == f.name {
 		f.tries.Add(1)
 		return nil, errors.New("injected: permission denied")
@@ -134,16 +138,16 @@ func TestOpen_WithTheEarlierPassphraseDoesntPutTheUpgradeBackOverSecretsItCouldn
 		wrap func(vaultFS, *atomic.Int32) vaultFS
 	}{
 		{"the secret can't be read", func(f vaultFS, n *atomic.Int32) vaultFS {
-			return r7tReadFails{vaultFS: f, name: "work/d.age", tries: n}
+			return readFails{vaultFS: f, name: "work/d.age", tries: n}
 		}},
 		{"its group can't be listed", func(f vaultFS, n *atomic.Int32) vaultFS {
-			return r7tReadDirFails{vaultFS: f, name: "work", tries: n}
+			return readDirFails{vaultFS: f, name: "work", tries: n}
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			const theirPass = "their-new-passphrase"
-			dir, keyBefore := r7tWithForeignSecret(t, theirPass)
+			dir, keyBefore := withForeignSecret(t, theirPass)
 
 			var tries atomic.Int32
 			s := openAt(t, dir, withFS(func(f vaultFS) vaultFS { return tc.wrap(f, &tries) }))
@@ -156,7 +160,7 @@ func TestOpen_WithTheEarlierPassphraseDoesntPutTheUpgradeBackOverSecretsItCouldn
 			if putBack {
 				t.Error("the upgrade was put back although a secret couldn't be checked")
 			}
-			r7tAssertForeignSecretKept(t, dir, theirPass, keyBefore)
+			assertForeignSecretKept(t, dir, theirPass, keyBefore)
 		})
 	}
 }

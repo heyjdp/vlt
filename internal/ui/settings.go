@@ -197,7 +197,7 @@ func passphraseChangeFailure(err error) string {
 	switch {
 	case errors.Is(err, store.ErrUpgradedMeanwhile):
 		return "Another copy of vlt may have upgraded the vault while the passphrase was being changed. " +
-			"Lock the vault and unlock it with your current passphrase, then change the passphrase again. " +
+			"Unlock the vault with your current passphrase (locking it first if it is open), then change the passphrase again. " +
 			"If your current passphrase is refused, the change was made: use the new one."
 	case store.ChangeOf(err) == store.MaybeChanged:
 		text := errorMessage("Couldn't confirm the passphrase change", err) +

@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 )
 
@@ -97,5 +99,44 @@ func TestChangePassphrase_ThatCantReplaceVltAgeLeavesNeitherFileOnTheNewPassphra
 	}
 	if _, err := Open(context.Background(), dir, "a-new-passphrase", quiet(), WithWorkFactor(10)); !errors.Is(err, ErrWrongPassphrase) {
 		t.Errorf("Open with the passphrase that wasn't set = %v; want ErrWrongPassphrase", err)
+	}
+}
+
+// A key copy that appears after the passphrase change looked for one (an
+// abandoned upgrade writing its copy back, under the old passphrase) is
+// moved to the new passphrase too.
+func TestChangePassphrase_MovesAKeyCopyThatAppearedDuringTheChange(t *testing.T) {
+	t.Parallel()
+	dir, _ := upgradedVault(t)
+	if err := os.Remove(filepath.Join(dir, keyCopyFile)); err != nil {
+		t.Fatal(err)
+	}
+	oldWrapped := fileBytes(t, filepath.Join(dir, keyFile))
+
+	var armed, ran atomic.Bool
+	s := openAt(t, dir, withFS(func(f vaultFS) vaultFS {
+		return afterStat{vaultFS: f, name: keyCopyFile, then: func(f vaultFS) {
+			if !armed.CompareAndSwap(true, false) {
+				return
+			}
+			if err := f.WriteFileExclusive(keyCopyFile, oldWrapped); err != nil {
+				t.Error(err)
+				return
+			}
+			ran.Store(true)
+		}}
+	}))
+	armed.Store(true)
+	if err := s.ChangePassphrase(context.Background(), internalPass, "a-new-passphrase"); err != nil {
+		t.Fatalf("ChangePassphrase = %v", err)
+	}
+	if !ran.Load() {
+		t.Fatal("the key copy never appeared; the scenario needs it to")
+	}
+	s.Close()
+	<-s.Closed()
+
+	if _, err := Open(context.Background(), dir, internalPass, quiet(), WithWorkFactor(10)); !errors.Is(err, ErrWrongPassphrase) {
+		t.Errorf("Open with the old passphrase = %v; want ErrWrongPassphrase", err)
 	}
 }

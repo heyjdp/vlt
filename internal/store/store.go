@@ -88,6 +88,9 @@ type Store struct {
 	// undone records that vlt.age holds an X25519 key again after an
 	// upgrade, and this Store can't put the upgrade's key back (ErrUpgradeUndone).
 	undone bool
+	// undoneBy is the secret file that stopped an upgrade being put back
+	// (see UpgradeBlockedBy).
+	undoneBy string
 	// oldKeyUnverified records that the X25519 key this Store holds as
 	// s.id is the retired one, assumed to be the one in vlt.age, which this
 	// Store couldn't open (openKeyCopy): it saves nothing until the upgrade
