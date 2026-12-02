@@ -13,16 +13,16 @@ The random key every secret is encrypted to; it is itself encrypted to the passp
 _Avoid_: identity, master key
 
 **Format upgrade**:
-Rewriting an older vault, once, when it is unlocked, into the current format. A format-1 vault (secrets encrypted directly to the passphrase) is migrated: it gets a vault key, and a migration that fails stops the unlock. A format-2 vault is upgraded: it gets a post-quantum vault key, which replaces the old one before any secret is rewritten, so an upgrade that stops or fails leaves every secret readable and is made again at a later unlock. The upgrade waits while the vault is open elsewhere, when its lock can't be taken, and after a format-1 migration (until the next unlock). Its new key stays an unconfirmed key until a later unlock confirms it.
+Rewriting an older vault, once, when it is unlocked, into the current format. A format-1 vault (secrets encrypted directly to the passphrase) is migrated: it gets a vault key, and a migration that fails stops the unlock. A format-2 vault is upgraded: it gets a post-quantum vault key, which replaces the old one before any secret is rewritten, so an upgrade that stops or fails leaves every secret readable and is made again at a later unlock. The upgrade waits while the vault is open elsewhere, when its lock can't be taken, and after a format-1 migration (until the next unlock). A copy of its new key is kept for good, as the key copy.
 _Avoid_: conversion, update (that is a new version of vlt)
 
 **Retired key**:
 The vault key a format-2 vault had before its format upgrade, kept, encrypted to the new vault key, so that secrets still encrypted to it stay readable.
 _Avoid_: kept key, previous key
 
-**Unconfirmed key**:
-A second copy of the vault key a format upgrade gave the vault, protected by the passphrase, kept until a later unlock, at least an hour after the upgrade, finds that key still in use. Until then, if an older copy of vlt put the retired key back, vlt can put the new key back; if that copy also changed the passphrase, the passphrase from before the change gets it back.
-_Avoid_: backup key, pending key, staged key
+**Key copy**:
+A second copy of the vault key, protected by the passphrase, that a vault upgraded from format 2 keeps for good. Older versions of vlt never write it, so if one of them puts the retired key back, vlt can put the vault key back; if that older copy also changed the passphrase, the passphrase from before the change opens the key copy and gets everything back.
+_Avoid_: unconfirmed key, backup key, spare key
 
 **Passphrase**:
 What the person chooses when creating a vault and types to unlock it; vlt never stores or keeps it.

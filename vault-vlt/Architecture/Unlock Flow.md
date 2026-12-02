@@ -41,11 +41,11 @@ sequenceDiagram
         A->>O: Unlock(dir, passphrase)
         O-)S: Open (background)
         S->>S: Open: unwrap vlt.age (1× scrypt)
-        opt vlt.age refuses the passphrase, vlt.unconfirmed.age there
-            S->>S: try vlt.unconfirmed.age (1× scrypt): the passphrase from before an older copy changed it, or of a passphrase change cut short
+        opt vlt.age refuses the passphrase, vlt.keycopy.age there and different from vlt.age
+            S->>S: try vlt.keycopy.age (1× scrypt): the passphrase from before an older copy changed it, or of a passphrase change cut short
         end
-        opt X25519 key in vlt.age, vlt.unconfirmed.age there (an older copy put the old key back)
-            S->>S: unwrap vlt.unconfirmed.age (1× scrypt): read with both keys, or report the upgrade undone
+        opt X25519 key in vlt.age, vlt.keycopy.age there (an older copy put the old key back)
+            S->>S: unwrap vlt.keycopy.age (1× scrypt): read with both keys, or report the upgrade undone
         end
         opt format-1 vault
             S->>S: migrate (1× scrypt per secret, once)
@@ -53,15 +53,12 @@ sequenceDiagram
         S->>S: take vlt.lock
         S->>S: remove a stale claim (vlt.migrating.age), lock or not
         opt format-2 vault (X25519 key), lock taken, no format-1 migration in this unlock
-            S->>S: claim: wrap a post-quantum key (1× scrypt, once) to vlt.migrating.age, then keep old key (vlt.retired.age) and new key (vlt.unconfirmed.age)
+            S->>S: claim: wrap a post-quantum key (1× scrypt, once) to vlt.migrating.age, then keep a copy of the new key (vlt.keycopy.age), then the old key (vlt.retired.age)
             S->>S: commit: replace vlt.age with the new key
-            S->>S: vlt.json rewrite=true and upgraded=time of commit, remove claim
+            S->>S: vlt.json rewrite=true, remove claim
         end
         opt old key put back by an older copy, lock taken, vlt.age unchanged since unlock
             S->>S: write the new key back to vlt.age
-        end
-        opt post-quantum key in vlt.age, vlt.unconfirmed.age there, lock taken, at least 1 h after the commit
-            S->>S: confirm: remove vlt.unconfirmed.age and upgraded (if upgraded is missing, record it now and wait)
         end
         opt secrets left to rewrite, lock taken
             S->>S: re-encrypt secrets on the old key, clear rewrite
@@ -83,7 +80,7 @@ sequenceDiagram
     S--)A: fyne.Do(update list)
 ```
 
-Since [[F01 Scrypt-wrapped identity]], unlock costs exactly one scrypt (measured by `TestOpen_RunsExactlyOneScrypt`), and listing is fast. See [[Scrypt Cost Model]]. Upgrading a format-2 vault to a post-quantum key costs one more scrypt, once, and waits while the vault is open elsewhere, and after a format-1 migration (until the next unlock). It commits the new key before rewriting any secret, so an upgrade that stops or fails leaves every secret readable; a later unlock that holds the lock upgrades again or finishes the rewrite. Only a cancelled unlock fails. The new key also stays in `vlt.unconfirmed.age` until an unlock holding the lock, at least an hour after the commit, finds it still in `vlt.age`; an older copy of vlt that put the old key back meanwhile is undone, or, if it also changed the passphrase, reported, and recovered by unlocking with the passphrase from before (which, without `vlt.retired.age`, refuses saves until the new key is back in `vlt.age`). The same path finishes a passphrase change cut short between `vlt.unconfirmed.age` and `vlt.age`, with the new passphrase. An unreadable `vlt.unconfirmed.age` is logged and doesn't stop the unlock. While that file is there, a normal unlock still costs one scrypt, but a wrong passphrase, an unlock that finds the old key put back, and a recovery cost two ([[F54 Post-quantum vault key]]).
+Since [[F01 Scrypt-wrapped identity]], unlock costs exactly one scrypt (measured by `TestOpen_RunsExactlyOneScrypt`), and listing is fast. See [[Scrypt Cost Model]]. Upgrading a format-2 vault to a post-quantum key costs one more scrypt, once, and waits while the vault is open elsewhere, and after a format-1 migration (until the next unlock). It commits the new key before rewriting any secret, so an upgrade that stops or fails leaves every secret readable; a later unlock that holds the lock upgrades again or finishes the rewrite. Only a cancelled unlock fails. A copy of the new key is kept for good in `vlt.keycopy.age`, which older vlt never writes. An older copy of vlt that puts the old key back in `vlt.age` is undone, with the same passphrase, by the next unlock that holds the lock; if it also changed the passphrase, the vault opens with the new passphrase and reports the upgrade undone, and unlocking with the passphrase from before recovers everything. Without `vlt.retired.age`, that recovery reads only the new key's secrets, refuses saves, reports the upgrade undone and leaves `vlt.age` alone, the only file then holding the old key. The same path finishes a passphrase change cut short between `vlt.keycopy.age` and `vlt.age`, with the new passphrase. An unreadable `vlt.keycopy.age` is logged and doesn't stop the unlock. A normal unlock still costs one scrypt, and so does a wrong passphrase while the key copy is the same file as `vlt.age`; an unlock that finds the old key put back, and a recovery, cost two ([[F54 Post-quantum vault key]]).
 
 > [!success] Off the UI thread since F10
 > The unlock and create screens show a progress bar while scrypt runs. After unlock, all vault work uses a runner bound to the session context, so locking cancels it and drops late results. See [[F10 Keep vault IO off the UI goroutine]].
