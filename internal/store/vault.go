@@ -647,7 +647,7 @@ var ErrUpgradedMeanwhile = errors.New("another copy of vlt may have upgraded the
 // errRestorePending refuses a passphrase change, and a save that would use
 // a key vlt.age doesn't hold, while an upgrade's key is still to be written
 // back to vlt.age (see Store.restoreKey).
-var errRestorePending = errors.New("an older copy of vlt put the vault's previous key back after its upgrade, and this copy hasn't finished putting the new key back; quit older copies, lock the vault, unlock it again and try again")
+var errRestorePending = errors.New("the vault's upgrade to a post-quantum key isn't finished; quit older copies of vlt, lock the vault, unlock it again and try again")
 
 // errKeyFileChanged refuses a passphrase change when vlt.age changed while
 // it was being made.

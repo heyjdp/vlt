@@ -27,7 +27,7 @@ func TestUpgradeUndoneMessage_SaysWhatToDoForEachReason(t *testing.T) {
 		want    string
 		notWant string
 	}{
-		{store.UndoneOtherPassphrase, "unlock it with the passphrase it had before that change", "restore"},
+		{store.UndoneOtherPassphrase, "unlock it with the passphrase it had before that change", "restore it from a backup"},
 		{store.UndoneNoRetiredKey, "vlt.retired.age, which holds the vault's previous key, is missing or can't be read: restore it from a backup", "before that change"},
 		{store.UndoneOtherKey, "holds a key the upgrade didn't replace", "restore"},
 	}

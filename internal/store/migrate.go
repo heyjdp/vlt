@@ -256,6 +256,17 @@ func (s *Store) upgradeKey(ctx context.Context, passphrase string) error {
 	case s.pqKey != nil:
 		// A key copy this Store can't put back yet: no new upgrade over it.
 		return nil
+	case s.damagedKeyCopy != nil && !s.migrated:
+		if !s.unchanged(keyCopyFile, s.damagedKeyCopy) {
+			return nil
+		}
+		if err := s.fs.Remove(keyCopyFile); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			s.log.Warn("cannot remove "+keyCopyFile, "err", err)
+			return nil
+		}
+		if !s.commitNewKey(passphrase) {
+			return nil
+		}
 	case !s.id.PostQuantum() && s.migrated:
 		// An older copy of vlt may be finishing the same format-1 migration,
 		// and would put this key back in vlt.age after the commit.
@@ -310,12 +321,27 @@ func (s *Store) commitNewKey(passphrase string) bool {
 		return false
 	}
 	// An abandoned upgrade leaves a key copy it wrote: written exclusively,
-	// it is this upgrade's alone, and another copy may already have put
-	// its key in vlt.age (see holdKeyCopy), or the replacing of vlt.age
-	// may have landed. The next unlock that holds the lock finishes the
-	// upgrade with it. Only the claim goes.
+	// it is this upgrade's alone, another copy may already have put its key
+	// in vlt.age (see holdKeyCopy), or the replacing of vlt.age may have
+	// landed, and the next unlock that holds the lock finishes the upgrade
+	// with it. One exception: before vlt.age was written, if another copy
+	// changed vlt.age to a key other than this one, nothing is encrypted to
+	// this key and the copy, under the passphrase vlt.age no longer takes,
+	// would let that passphrase undo the change; it goes. If this key then
+	// turns up in vlt.age after all, the copy is put back.
+	keptCopy, sentKey := false, false
 	abandon := func(why string, err error) bool {
 		newKey.Zero()
+		if keptCopy && !sentKey && !s.unchanged(keyFile, s.wrappedKey) && !s.unchanged(keyFile, wrapped) && s.unchanged(keyCopyFile, wrapped) {
+			if err := s.fs.Remove(keyCopyFile); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				s.log.Warn("cannot remove "+keyCopyFile, "err", err)
+			}
+			if s.unchanged(keyFile, wrapped) {
+				if err := s.fs.WriteFileExclusive(keyCopyFile, wrapped); err != nil && !errors.Is(err, fs.ErrExist) {
+					s.log.Warn("cannot keep a copy of the vault key", "err", err)
+				}
+			}
+		}
 		if s.unchanged(migratingFile, wrapped) {
 			s.removeStaleClaim()
 		}
@@ -331,6 +357,7 @@ func (s *Store) commitNewKey(passphrase string) bool {
 	if err := s.fs.WriteFileExclusive(keyCopyFile, wrapped); err != nil {
 		return abandon("cannot keep a copy of the new key", err)
 	}
+	keptCopy = true
 	retired, err := crypto.WrapIdentityToKey(newKey, s.id)
 	if err == nil {
 		err = s.fs.WriteFileAtomic(retiredFile, retired)
@@ -341,6 +368,7 @@ func (s *Store) commitNewKey(passphrase string) bool {
 	if !s.unchanged(migratingFile, wrapped) || !s.unchanged(keyFile, s.wrappedKey) || !s.unchanged(retiredFile, retired) || !s.unchanged(keyCopyFile, wrapped) {
 		return abandon("the vault changed during the upgrade", nil)
 	}
+	sentKey = true
 	if err := s.fs.WriteFileAtomic(keyFile, wrapped); err != nil {
 		// If it was replaced after all (a lost reply), this Store's saves
 		// with the old key are still read with the kept one.
@@ -374,6 +402,14 @@ func (s *Store) holdKeyCopy(passphrase string, data []byte) {
 	s.undone, s.undoneWhy = true, UndoneOtherPassphrase
 	s.opts.kdf()
 	next, err := crypto.UnwrapIdentity(passphrase, data)
+	if err != nil && !errors.Is(err, crypto.ErrWrongPassphrase) && !errors.Is(err, crypto.ErrWorkFactorTooHigh) {
+		// Empty, cut short or otherwise not a key under any passphrase (a
+		// write that fell back to create-then-write and was cut short): it
+		// holds no key, and upgradeKey replaces it.
+		s.undone, s.damagedKeyCopy = false, data
+		s.log.Warn(keyCopyFile+" holds no readable key; it is replaced at the next upgrade", "err", err)
+		return
+	}
 	if err != nil || !next.PostQuantum() {
 		if next != nil {
 			next.Zero()

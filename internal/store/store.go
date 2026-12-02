@@ -90,8 +90,11 @@ type Store struct {
 	undone bool
 	// undoneBy is the secret file that stopped an upgrade being put back
 	// (see UpgradeBlockedBy).
-	undoneBy  string
-	undoneWhy UndoneReason
+	undoneBy string
+	// damagedKeyCopy is a vlt.keycopy.age that holds no readable key, which
+	// upgradeKey replaces (see holdKeyCopy).
+	damagedKeyCopy []byte
+	undoneWhy      UndoneReason
 	// oldKeyUnverified records that the X25519 key this Store holds as
 	// s.id is the retired one, assumed to be the one in vlt.age, which this
 	// Store couldn't open (openKeyCopy): it saves nothing until the upgrade
@@ -600,7 +603,7 @@ func (s *Store) resumable(ctx context.Context, dst vaultFS) (map[string]bool, er
 		return nil, err
 	}
 	done := make(map[string]bool, len(paths)+1)
-	stale := false
+	stale, ours, vaultFileDiffers := false, false, false
 	for _, name := range append(paths, formatFile, retiredFile, keyCopyFile) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -609,17 +612,24 @@ func (s *Store) resumable(ctx context.Context, dst vaultFS) (map[string]bool, er
 		if err != nil {
 			return nil, err
 		}
-		switch state {
-		case copiedSame:
+		vaultFile := name == formatFile || name == retiredFile || name == keyCopyFile
+		switch {
+		case state == copiedSame:
 			done[name] = true
-		case copiedOutdated:
-			stale = true
-		case copiedForeign:
+			ours = ours || !vaultFile
+		case state == copiedOutdated:
+			stale, ours = true, true
+		case state == copiedForeign && vaultFile:
+			// This vault's own file may have changed since (an upgrade).
+			vaultFileDiffers = true
+		case state == copiedForeign:
 			return nil, ErrVaultExists
-		case copiedMissing: // only the marker, retired key or key copy can be missing
 		}
 	}
-	if stale {
+	switch {
+	case vaultFileDiffers && !ours:
+		return nil, ErrVaultExists
+	case stale || vaultFileDiffers:
 		return nil, ErrStaleCopy
 	}
 	return done, nil

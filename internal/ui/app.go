@@ -614,6 +614,7 @@ func upgradeUndoneMessage(why store.UndoneReason, blocked string) string {
 			"Quit older copies of vlt; secrets on that key can be read by unlocking with this passphrase."
 	default:
 		return undone + "If an older copy changed the passphrase, quit older copies of vlt, then lock the vault and unlock it with the passphrase " +
-			"it had before that change: every secret will be readable again, and the vault goes back to that passphrase."
+			"it had before that change: every secret will be readable again (with vlt.retired.age, which holds the vault's previous key), " +
+			"and the vault goes back to that passphrase."
 	}
 }
