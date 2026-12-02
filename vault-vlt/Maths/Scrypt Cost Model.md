@@ -51,8 +51,9 @@ In format 1 the save cost landed **on the UI goroutine**, because `onSave` → `
 |---|---|
 | Unlock | $T'_\text{unlock} = t_s + n\,t_x$ |
 | Save one secret | $T'_\text{save} \approx t_x$ (encrypt only; one list row updated) |
-| Change passphrase | $T'_\text{rekey} = 2\,t_s$ (rewrap one file) |
+| Change passphrase | $T'_\text{rekey} = 2\,t_s$ (rewrap one file; while `vlt.unconfirmed.age` is there, the same wrapped key replaces it too, at no extra scrypt) |
 | Upgrade from format 2 (once) | $2\,t_s + 2n\,t_x$ (unwrap, wrap the new key; re-encrypt each secret) |
+| Unlock while `vlt.unconfirmed.age` is there (after an upgrade, until a later unlock confirms it) | $t_s + n\,t_x$ normally; $2\,t_s$ for a wrong passphrase (also tried on that file); $2\,t_s + n\,t_x$ when an older copy put the old key back, or to recover with the passphrase from before its change, plus re-encrypting what was saved with the old key meanwhile |
 
 ### Speed-up
 
