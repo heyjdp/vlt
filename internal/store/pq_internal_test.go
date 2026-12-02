@@ -287,7 +287,7 @@ func TestOpen_AnUpgradeStoppedJustAfterItsCommitIsFinished(t *testing.T) {
 	}
 }
 
-func TestOpen_FinishesAFormat1MigrationAnEarlierVltBeganAndUpgradesIt(t *testing.T) {
+func TestOpen_FinishesAFormat1MigrationAnEarlierVltBeganAndUpgradesItAtTheNextUnlock(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	writeLegacy(t, dir, "a", "b", "c")
@@ -314,6 +314,18 @@ func TestOpen_FinishesAFormat1MigrationAnEarlierVltBeganAndUpgradesIt(t *testing
 		if _, err := s.Get(context.Background(), name, "work"); err != nil {
 			t.Errorf("Get %q: %v", name, err)
 		}
+	}
+	// The older copy may still be finishing the same migration, and would
+	// write its key back: the upgrade waits for the next unlock.
+	if s.id.PostQuantum() {
+		t.Fatal("the upgrade should wait for the next unlock")
+	}
+	s.Close()
+	<-s.Closed()
+
+	again := openAt(t, dir)
+	if !again.id.PostQuantum() {
+		t.Fatal("the next unlock should upgrade")
 	}
 	assertPostQuantum(t, dir, []string{"work/a.age", "work/b.age", "work/c.age"})
 }
@@ -643,4 +655,77 @@ func TestOpen_ADamagedRetiredKeyDoesntStopTheUnlock(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertReadable(t, openAt(t, dir), "a")
+}
+
+func TestChangePassphrase_RefusesWhenVltAgeChangedMeanwhile(t *testing.T) {
+	t.Parallel()
+	dir := closedVault(t)
+	theirKey, err := crypto.GenerateIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer theirKey.Zero()
+	theirs, err := crypto.WrapIdentity(internalPass, theirKey, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls int
+	s := openAt(t, dir, withFS(func(f vaultFS) vaultFS {
+		return &replaceOnce{vaultFS: f, other: theirs, calls: &calls}
+	}))
+	err = s.ChangePassphrase(context.Background(), internalPass, "a-new-passphrase")
+	if err == nil || ChangeOf(err) != Unchanged || !errors.Is(err, errKeyFileChanged) {
+		t.Fatalf("ChangePassphrase = %v (%v); want errKeyFileChanged, unchanged", err, ChangeOf(err))
+	}
+	if !bytes.Equal(theirs, fileBytes(t, filepath.Join(dir, keyFile))) {
+		t.Fatal("the other copy's vlt.age was overwritten")
+	}
+}
+
+// replaceOnce writes other to vlt.age the first time the vault reads it
+// after unlocking (the read ChangePassphrase starts with), as another copy
+// replacing it during the passphrase change would.
+type replaceOnce struct {
+	vaultFS
+	other []byte
+	calls *int
+}
+
+func (f *replaceOnce) ReadFile(name string) ([]byte, error) {
+	data, err := f.vaultFS.ReadFile(name)
+	if name == keyFile {
+		*f.calls++
+		if *f.calls == 2 { // 1: Open; 2: ChangePassphrase
+			_ = f.WriteFileAtomic(keyFile, f.other)
+		}
+	}
+	return data, err
+}
+
+func TestOpen_RemovesAStaleClaimEvenWhileTheVaultIsOpenElsewhere(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeFormat2(t, dir, "a")
+	// An upgrade that stopped left its claim, which keeps older vlt out.
+	abandoned, err := crypto.GenerateIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer abandoned.Zero()
+	staged, err := crypto.WrapIdentity(internalPass, abandoned, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, migratingFile), staged, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	plantLockAt(t, dir, &LockInfo{Host: "laptop.local", PID: 4242, Token: "theirs"})
+
+	s := openAt(t, dir)
+	if _, elsewhere := s.OpenElsewhere(); !elsewhere {
+		t.Fatal("the vault should be open elsewhere")
+	}
+	if _, err := os.Stat(filepath.Join(dir, migratingFile)); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the stale claim should be removed: %v", err)
+	}
 }

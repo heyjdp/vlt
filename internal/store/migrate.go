@@ -63,6 +63,11 @@ import (
 // stale claim, which the next upgrade removes), and one that fails at any
 // step leaves every secret readable.
 //
+// An upgrade never runs in the Open that finished a format-1 migration: an
+// older copy of vlt may be finishing the same migration, unlocked, and would
+// write its X25519 key back into vlt.age after the commit. It waits for the
+// next unlock.
+//
 // An upgrade, and the rewrite of step 6, runs only while the Store holds the
 // vault's lock, so that a copy of vlt editing the vault doesn't have an edit
 // overwritten by the rewrite of the same file, and two copies don't upgrade
@@ -98,6 +103,7 @@ func beginMigration(ctx context.Context, fsys vaultFS, loc Location, passphrase 
 	log.Info("migrating vault to format 3", "location", loc.String())
 
 	s := newStore(id, fsys, loc, log, o)
+	s.migrated = true
 	if err := s.finishMigration(ctx, passphrase, wrapped); err != nil {
 		id.Zero()
 		return nil, err
@@ -115,6 +121,7 @@ func resumeMigration(ctx context.Context, fsys vaultFS, loc Location, passphrase
 	log.Info("resuming vault migration", "location", loc.String(), "format", formatOf(id))
 
 	s := newStore(id, fsys, loc, log, o)
+	s.migrated = true
 	if err := s.finishMigration(ctx, passphrase, wrapped); err != nil {
 		id.Zero()
 		return nil, err
@@ -169,6 +176,11 @@ func (s *Store) finishMigration(ctx context.Context, passphrase string, wrapped 
 // a later unlock. An upgrade that can't be made is logged, and the Store
 // goes on with the key it has; only a cancelled ctx is an error.
 func (s *Store) upgradeKey(ctx context.Context, passphrase string) error {
+	// With a key in vlt.age, a claim left here is stale: from an upgrade
+	// that stopped, or a format-1 migration that this Store finished. Older
+	// vlt can't open a vault with one, so it goes whether or not this Store
+	// holds the lock; a copy upgrading meanwhile notices before its commit.
+	s.removeStaleClaim()
 	if !s.holdsLock() {
 		if !s.id.PostQuantum() {
 			s.log.Info("vault key upgrade postponed: the vault is open elsewhere, or its lock could not be taken",
@@ -179,7 +191,12 @@ func (s *Store) upgradeKey(ctx context.Context, passphrase string) error {
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("store.upgrade: %w", err)
 	}
-	s.removeStaleClaim()
+	if !s.id.PostQuantum() && s.migrated {
+		// An older copy of vlt may be finishing the same format-1 migration,
+		// and would put this key back in vlt.age after the commit.
+		s.log.Info("vault key upgrade postponed to the next unlock, after a format-1 migration", "location", s.loc.String())
+		return nil
+	}
 	if !s.id.PostQuantum() && !s.commitNewKey(passphrase) {
 		return nil
 	}
@@ -198,9 +215,8 @@ func (s *Store) holdsLock() bool {
 
 // removeStaleClaim deletes a vlt.migrating.age left with a key already in
 // vlt.age: an upgrade that stopped before or after its commit, or a format-1
-// migration that stopped after replacing vlt.age. A copy of vlt holding the
-// lock is the only one that upgrades, so it is no one else's claim; if it
-// were, that copy's own check before its commit would stop it.
+// migration that stopped after replacing vlt.age. If it is another copy's
+// live claim, that copy's own check before its commit stops it.
 func (s *Store) removeStaleClaim() {
 	if err := s.fs.Remove(migratingFile); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		s.log.Warn("cannot remove a stale "+migratingFile, "err", err)

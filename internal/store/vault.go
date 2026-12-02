@@ -515,7 +515,8 @@ func ChangeOf(err error) Change {
 //   - Unchanged for every failure before vlt.age is replaced: a wrong
 //     oldPass (ErrWrongPassphrase), ctx cancelled (checked just before the
 //     write), the vault key zeroed by ZeroKey or Close (ErrClosed), a
-//     vlt.age that can't be read or holds another vault's key, a server
+//     vlt.age that can't be read, holds another vault's key or was
+//     replaced by another copy meanwhile (errKeyFileChanged), a server
 //     that can't be reached or a connection lost before the rename is sent,
 //     and a write the storage refused.
 //   - MaybeChanged when the rename replacing vlt.age was sent to the server
@@ -564,6 +565,12 @@ func (s *Store) changePassphrase(ctx context.Context, oldPass, newPass string) e
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	// Another copy may have replaced vlt.age during the two derivations
+	// (an older vlt changing the passphrase, or an upgrade): writing over it
+	// would undo that, or bring back a key the vault no longer uses.
+	if !s.unchanged(keyFile, data) {
+		return errKeyFileChanged
+	}
 	if err := s.fs.WriteFileAtomic(keyFile, wrapped); err != nil {
 		return err
 	}
@@ -572,6 +579,10 @@ func (s *Store) changePassphrase(ctx context.Context, oldPass, newPass string) e
 	s.removeStaleClaim()
 	return nil
 }
+
+// errKeyFileChanged refuses a passphrase change when vlt.age changed while
+// it was being made.
+var errKeyFileChanged = errors.New("another copy of vlt changed the vault key file meanwhile; lock the vault, unlock it again and try again")
 
 // closedIfZeroed is ErrClosed for err if err says the vault key was zeroed
 // (the Store was closed, or its key zeroed, meanwhile), and err otherwise.

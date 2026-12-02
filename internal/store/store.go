@@ -69,6 +69,9 @@ type Store struct {
 	// rewritePending records that secrets are left to rewrite from the
 	// retired key (formatMarker.Rewrite).
 	rewritePending bool
+	// migrated records that this Store finished a format-1 migration, after
+	// which upgradeKey waits for the next unlock.
+	migrated bool
 	// retired, if set, is the vault's previous, X25519 key, which a format
 	// upgrade replaced and keeps (see migrate.go): it reads files still
 	// encrypted to it. Nothing is encrypted to it.
