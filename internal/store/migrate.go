@@ -304,7 +304,9 @@ func (s *Store) commitNewKey(passphrase string) bool {
 	keptCopy := false
 	abandon := func(why string, err error) bool {
 		newKey.Zero()
-		if keptCopy && s.unchanged(keyCopyFile, wrapped) {
+		// Not if vlt.age holds this key after all: another copy put it
+		// there, taking this upgrade's key copy for an undone upgrade's.
+		if keptCopy && s.unchanged(keyCopyFile, wrapped) && !s.unchanged(keyFile, wrapped) {
 			if err := s.fs.Remove(keyCopyFile); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				s.log.Warn("cannot remove "+keyCopyFile, "err", err)
 			}
@@ -434,7 +436,10 @@ func openKeyCopy(fsys vaultFS, loc Location, passphrase string, data []byte, log
 			"location", loc.String())
 		return s
 	}
-	s.id, s.pqKey, s.restoreKey = retired, next, keyCopy
+	// vlt.age can't be opened with this passphrase, so which X25519 key
+	// it holds is assumed, not known: save nothing until it is replaced,
+	// and replace it only if the retired key reads every X25519 secret.
+	s.id, s.pqKey, s.restoreKey, s.oldKeyUnverified = retired, next, keyCopy, true
 	log.Warn("unlocked with the passphrase from before an older copy of vlt changed it and undid the vault's upgrade; the upgrade is put back, with this passphrase",
 		"location", loc.String())
 	return s
@@ -446,6 +451,13 @@ func openKeyCopy(fsys vaultFS, loc Location, passphrase string, data []byte, log
 func (s *Store) restoreUpgrade() bool {
 	if !s.unchanged(keyFile, s.wrappedKey) {
 		s.log.Warn("vault key upgrade not put back: vlt.age changed since unlock", "location", s.loc.String())
+		return false
+	}
+	if s.oldKeyUnverified && !s.retiredReadsEverything() {
+		// vlt.age, which this Store can't open, holds a key other than the
+		// retired one, with secrets on it: it must not be replaced.
+		s.undone = true
+		s.log.Warn("vault key upgrade not put back: vlt.age holds an X25519 key the upgrade didn't replace", "location", s.loc.String())
 		return false
 	}
 	if s.rekeepRetired {
@@ -463,6 +475,11 @@ func (s *Store) restoreUpgrade() bool {
 		// saves with the old key is read with the retired one.
 		s.log.Warn("vault key upgrade not put back", "location", s.loc.String(), "err", err)
 		return false
+	}
+	// An upgrade abandoned meanwhile may have removed the key copy this
+	// Store put back; one there now is kept.
+	if err := s.fs.WriteFileExclusive(keyCopyFile, s.restoreKey); err != nil && !errors.Is(err, fs.ErrExist) {
+		s.log.Warn("cannot keep a copy of the vault key", "err", err)
 	}
 	// The Store has not been returned yet, so nothing else reads s.id.
 	if s.pqKey != nil {
@@ -483,9 +500,9 @@ func (s *Store) restoreUpgrade() bool {
 // will open neither file; and reports whether it did. It runs before
 // vlt.age is replaced, so that a change cut short in between leaves the
 // new passphrase opening the file, which then finishes the change, never
-// the old one undoing it. One that can't be replaced is removed, giving up
-// the way back from an older copy's write; one that can't be removed
-// either refuses the change. A Store on an X25519 key refuses the change
+// the old one undoing it. One that can't be replaced refuses the change:
+// removing it would give up the way back from an older copy's write. A
+// Store on an X25519 key refuses the change
 // if there is one (errUpgradeUnderway): it is another copy's upgrade, under
 // way or stopped, and a passphrase this Store set on vlt.age would let the
 // key copy's undo it.
@@ -503,11 +520,7 @@ func (s *Store) moveKeyCopy(wrapped []byte) (bool, error) {
 	if writeUncertain(err) {
 		return false, err
 	}
-	if rmErr := s.fs.Remove(keyCopyFile); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
-		return false, fmt.Errorf("%s holds the vault key under the old passphrase and can't be replaced: %w", keyCopyFile, err)
-	}
-	s.log.Warn("cannot move "+keyCopyFile+" to the new passphrase; removed it", "err", err)
-	return false, nil
+	return false, fmt.Errorf("%s can't be moved to the new passphrase: %w", keyCopyFile, err)
 }
 
 // errUpgradeUnderway refuses a passphrase change by a Store on the X25519
@@ -527,6 +540,30 @@ func (s *Store) unmoveKeyCopy(moved bool, data []byte, err error) error {
 		return uncertainWriteError{err: fmt.Errorf("%w; and %s, already under the new passphrase, can't be put back: %w", err, keyCopyFile, putErr)}
 	}
 	return err
+}
+
+// retiredReadsEverything reports whether this Store's X25519 key (s.id)
+// decrypts every secret file encrypted to an X25519 key.
+func (s *Store) retiredReadsEverything() bool {
+	paths, err := secretFiles(s.fs)
+	if err != nil {
+		return false
+	}
+	for _, path := range paths {
+		data, err := s.fs.ReadFile(path)
+		if err != nil {
+			return false
+		}
+		if !hasStanza(data, "X25519") {
+			continue
+		}
+		plaintext, err := crypto.Decrypt(s.id, data)
+		if err != nil {
+			return false
+		}
+		crypto.Wipe(plaintext)
+	}
+	return true
 }
 
 // unchanged reports whether the vault-level file name holds exactly data.

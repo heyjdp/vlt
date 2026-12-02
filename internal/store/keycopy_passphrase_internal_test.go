@@ -35,27 +35,26 @@ func TestChangePassphrase_TheOldPassphraseNoLongerOpensTheKeyCopy(t *testing.T) 
 	}
 }
 
-func TestChangePassphrase_RemovesAKeyCopyItCannotRewrap(t *testing.T) {
+func TestChangePassphrase_IsRefusedWhenTheKeyCopyCantBeRewrapped(t *testing.T) {
 	t.Parallel()
 	dir, _ := upgradedVault(t)
+	before := fileBytes(t, filepath.Join(dir, keyCopyFile))
 	s := openAt(t, dir, withFS(func(f vaultFS) vaultFS { return keyCopyWriteFails{vaultFS: f} }))
-	if err := s.ChangePassphrase(context.Background(), internalPass, "a-new-passphrase"); err != nil {
-		t.Fatalf("ChangePassphrase = %v; the change itself must still succeed", err)
+	if err := s.ChangePassphrase(context.Background(), internalPass, "a-new-passphrase"); ChangeOf(err) != Unchanged {
+		t.Fatalf("ChangePassphrase = %v; want it refused, unchanged", err)
 	}
 	s.Close()
 	<-s.Closed()
 
-	if exists(t, filepath.Join(dir, keyCopyFile)) {
-		t.Errorf("%s, still under the old passphrase, was left behind", keyCopyFile)
+	// Removing the key copy would give up the way back from an older
+	// copy's write.
+	if !bytes.Equal(before, fileBytes(t, filepath.Join(dir, keyCopyFile))) {
+		t.Errorf("%s was removed or changed", keyCopyFile)
 	}
-	if _, err := Open(context.Background(), dir, internalPass, quiet(), WithWorkFactor(10)); !errors.Is(err, ErrWrongPassphrase) {
-		t.Errorf("Open with the passphrase from before the change = %v; want ErrWrongPassphrase", err)
+	if _, err := Open(context.Background(), dir, "a-new-passphrase", quiet(), WithWorkFactor(10)); !errors.Is(err, ErrWrongPassphrase) {
+		t.Errorf("Open with the refused passphrase = %v; want ErrWrongPassphrase", err)
 	}
-	again, err := Open(context.Background(), dir, "a-new-passphrase", quiet(), WithWorkFactor(10))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer again.Close()
+	again := openAt(t, dir)
 	assertReadable(t, again, "a", "b", "c")
 }
 
@@ -68,7 +67,9 @@ func TestUpgrade_AnAbandonedCommitLeavesNoKeyCopy(t *testing.T) {
 	// Another copy claims the upgrade just after this one kept its new key.
 	s := openAt(t, dir, withFS(func(f vaultFS) vaultFS {
 		return afterExclusive{vaultFS: f, name: keyCopyFile, then: func(f vaultFS) {
-			_ = f.WriteFileAtomic(migratingFile, []byte("another copy's claim"))
+			if err := f.WriteFileAtomic(migratingFile, []byte("another copy's claim")); err != nil {
+				t.Error(err)
+			}
 		}}
 	}))
 	assertNotUpgraded(t, s, dir, before)

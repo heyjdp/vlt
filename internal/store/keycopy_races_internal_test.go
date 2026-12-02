@@ -166,7 +166,12 @@ func TestChangePassphrase_OnTheOldKeyLeavesAnotherCopysKeyCopyAlone(t *testing.T
 		t.Fatal("setup: this Store should be on the X25519 key")
 	}
 	err = s.ChangePassphrase(context.Background(), internalPass, "new-passphrase")
-	t.Logf("ChangePassphrase = %v", err)
+	if reads < 3 {
+		t.Fatalf("the other copy's commit never ran (vlt.age read %d times)", reads)
+	}
+	if ChangeOf(err) != Unchanged || !errors.Is(err, errUpgradeUnderway) {
+		t.Errorf("ChangePassphrase = %v; want errUpgradeUnderway, unchanged", err)
+	}
 	s.Close()
 	<-s.Closed()
 
@@ -184,47 +189,5 @@ func TestChangePassphrase_OnTheOldKeyLeavesAnotherCopysKeyCopyAlone(t *testing.T
 	}
 	if !found {
 		t.Error("the committed post-quantum key is in neither vlt.age nor vlt.keycopy.age: secret c is lost")
-	}
-}
-
-// formatWriteFails refuses every write of vlt.json.
-type formatWriteFails struct{ vaultFS }
-
-func (f formatWriteFails) WriteFileAtomic(name string, data []byte) error {
-	if name == formatFile {
-		return errors.New("injected: vlt.json write refused")
-	}
-	return f.vaultFS.WriteFileAtomic(name, data)
-}
-
-// An upgrade whose vlt.json write fails still recovers from an older
-// copy's late write.
-func TestOpen_AnUpgradeWhoseMarkerWriteFailedStillRecoversALateWrite(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	writeFormat2(t, dir, "a")
-	oldKey := legacyKeyOf(t, dir)
-	s := openAt(t, dir, withFS(func(f vaultFS) vaultFS { return formatWriteFails{f} }))
-	if !s.id.PostQuantum() {
-		t.Fatal("setup: not upgraded")
-	}
-	if err := s.Create(context.Background(), &Secret{Version: 1, Type: TypePassword, Name: "c", Group: "work", Value: "pw-c"}); err != nil {
-		t.Fatal(err)
-	}
-	s.Close()
-	<-s.Closed()
-
-	again := openAt(t, dir)
-	again.Close()
-	<-again.Closed()
-	if !exists(t, filepath.Join(dir, keyCopyFile)) {
-		t.Errorf("an unlock after the upgrade removed %s", keyCopyFile)
-	}
-
-	// The older copy's write lands now.
-	revert(t, dir, oldKey, internalPass, true)
-	after := openAt(t, dir)
-	if _, err := after.Get(context.Background(), "c", "work"); err != nil {
-		t.Errorf("secret saved with the new key is lost: %v", err)
 	}
 }

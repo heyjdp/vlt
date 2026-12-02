@@ -88,6 +88,11 @@ type Store struct {
 	// undone records that vlt.age holds an X25519 key again after an
 	// upgrade, and this Store can't put the upgrade's key back (ErrUpgradeUndone).
 	undone bool
+	// oldKeyUnverified records that the X25519 key this Store holds as
+	// s.id is the retired one, assumed to be the one in vlt.age, which this
+	// Store couldn't open (openKeyCopy): it saves nothing until the upgrade
+	// is put back.
+	oldKeyUnverified bool
 	// rekeepRetired records that vlt.retired.age is missing, and
 	// restoreUpgrade writes it again from the key in vlt.age.
 	rekeepRetired bool
@@ -217,6 +222,9 @@ func (s *Store) Update(ctx context.Context, secret *Secret) error {
 // seal sets the secret's group label, stamps its timestamps, and returns its
 // ciphertext. The caller has already validated and trimmed the name.
 func (s *Store) seal(secret *Secret) ([]byte, error) {
+	if s.restoreKey != nil && s.oldKeyUnverified {
+		return nil, errRestorePending
+	}
 	if s.undone && s.id.PostQuantum() {
 		// vlt.age holds an X25519 key this Store doesn't have: copies
 		// holding it couldn't read what this one saved.

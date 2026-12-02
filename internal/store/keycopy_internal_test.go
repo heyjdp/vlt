@@ -306,8 +306,8 @@ func TestCopyTo_CarriesTheKeyCopy(t *testing.T) {
 	if err := s.CopyTo(context.Background(), dest); err != nil {
 		t.Fatal(err)
 	}
-	if !exists(t, filepath.Join(dest, keyCopyFile)) {
-		t.Fatalf("CopyTo left %s behind", keyCopyFile)
+	if !bytes.Equal(fileBytes(t, filepath.Join(dest, keyCopyFile)), fileBytes(t, filepath.Join(dir, keyCopyFile))) {
+		t.Fatalf("CopyTo didn't carry %s", keyCopyFile)
 	}
 }
 
@@ -365,7 +365,9 @@ func TestOpen_DoesntPutAnUpgradeBackOverAVltAgeThatChangedSinceUnlock(t *testing
 
 	s := openAt(t, dir, withFS(func(f vaultFS) vaultFS {
 		return afterRead{vaultFS: f, name: retiredFile, then: func(f vaultFS) {
-			_ = f.WriteFileAtomic(keyFile, theirs)
+			if err := f.WriteFileAtomic(keyFile, theirs); err != nil {
+				t.Error(err)
+			}
 		}}
 	}))
 	if got := fileBytes(t, filepath.Join(dir, keyFile)); !bytes.Equal(got, theirs) {
@@ -386,7 +388,9 @@ func TestUpgrade_AbandonsItsCommitIfTheKeyCopyIsReplacedJustBefore(t *testing.T)
 
 	s := openAt(t, dir, withFS(func(f vaultFS) vaultFS {
 		return afterExclusive{vaultFS: f, name: keyCopyFile, then: func(f vaultFS) {
-			_ = f.WriteFileAtomic(keyCopyFile, theirs)
+			if err := f.WriteFileAtomic(keyCopyFile, theirs); err != nil {
+				t.Error(err)
+			}
 		}}
 	}))
 	assertNotUpgraded(t, s, dir, before)
@@ -500,5 +504,39 @@ func TestGet_SaysTheUpgradeWasUndoneForASecretOnTheOldKeyItCantRead(t *testing.T
 	assertReadable(t, s, "a", "b", "c")
 	if _, err := s.Get(context.Background(), "d", "work"); !errors.Is(err, ErrUpgradeUndone) {
 		t.Errorf("Get on the old key = %v; want ErrUpgradeUndone", err)
+	}
+}
+
+func TestOpen_WithTheEarlierPassphraseSavesNothingUntilTheUpgradeIsBack(t *testing.T) {
+	t.Parallel()
+	dir, oldKey := upgradedVault(t)
+	revert(t, dir, oldKey, "their-passphrase", false)
+	plantLockAt(t, dir, &LockInfo{Host: "laptop.local", PID: 4242, Token: "theirs"})
+
+	s := openAt(t, dir)
+	assertReadable(t, s, "a", "b", "c")
+	err := s.Create(context.Background(), &Secret{Version: 1, Type: TypePassword, Name: "d", Group: "work", Value: "pw-d"})
+	if !errors.Is(err, errRestorePending) {
+		t.Errorf("Create = %v; want errRestorePending: which key vlt.age holds isn't known", err)
+	}
+}
+
+func TestOpen_PuttingAnUpgradeBackKeepsAKeyCopyRemovedMeanwhile(t *testing.T) {
+	t.Parallel()
+	dir, oldKey := upgradedVault(t)
+	revert(t, dir, oldKey, internalPass, true)
+
+	// After this Store read the key copy, another copy abandoning its own
+	// upgrade removes it.
+	s := openAt(t, dir, withFS(func(f vaultFS) vaultFS {
+		return afterRead{vaultFS: f, name: retiredFile, then: func(f vaultFS) {
+			if err := f.Remove(keyCopyFile); err != nil {
+				t.Error(err)
+			}
+		}}
+	}))
+	assertReadable(t, s, "a", "b", "c")
+	if !bytes.Equal(fileBytes(t, filepath.Join(dir, keyCopyFile)), fileBytes(t, filepath.Join(dir, keyFile))) {
+		t.Errorf("the upgrade was put back without a key copy beside it")
 	}
 }

@@ -621,6 +621,15 @@ func (s *Store) changePassphrase(ctx context.Context, oldPass, newPass string) e
 	// A claim left by an upgrade that stopped after its commit holds the
 	// vault key wrapped to the old passphrase; it must not outlive it.
 	s.removeStaleClaim()
+	if !s.id.PostQuantum() {
+		// An upgrade writes its key copy before its commit: one there now
+		// means another copy may have committed just before this write,
+		// which then put the old key back, and its key copy's passphrase
+		// would undo this change.
+		if _, err := s.fs.Stat(keyCopyFile); err == nil {
+			return uncertainWriteError{err: errUpgradeUnderway}
+		}
+	}
 	return nil
 }
 

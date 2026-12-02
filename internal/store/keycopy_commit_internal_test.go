@@ -65,20 +65,11 @@ func TestChangePassphrase_AfterACommitThatMayHaveFailedTheOldPassphraseOpensNoth
 	s.Close()
 	<-s.Closed()
 
-	switch ChangeOf(err) {
-	case Changed:
-		if opened, undone := opensWith(t, dir, newPass); !opened || undone {
-			t.Errorf("the new passphrase: opened %v, reported undone %v; want it to open the vault, not undone", opened, undone)
-		}
-		if opened, _ := opensWith(t, dir, internalPass); opened {
-			t.Error("ChangePassphrase returned nil, but the old passphrase still opens the vault (through vlt.keycopy.age)")
-		}
-	case Unchanged:
-		if opened, _ := opensWith(t, dir, newPass); opened {
-			t.Error("ChangePassphrase returned Unchanged, but the new passphrase opens the vault")
-		}
-	default:
-		t.Fatalf("ChangePassphrase = %v; want nil or Unchanged", err)
+	if ChangeOf(err) != Unchanged || !errors.Is(err, errUpgradeUnderway) {
+		t.Fatalf("ChangePassphrase = %v; want errUpgradeUnderway, unchanged", err)
+	}
+	if opened, _ := opensWith(t, dir, newPass); opened {
+		t.Error("ChangePassphrase returned Unchanged, but the new passphrase opens the vault")
 	}
 }
 
