@@ -62,9 +62,11 @@ import (
 // key, and saving it again moves it to the new key. So step 6 only tidies:
 // a secret it can't rewrite stays readable, and the next Open that holds
 // the lock tries again. No secret is encrypted to the new key before the
-// commit, so an upgrade stopped before it leaves a format-2 vault (and a
-// stale claim), and one that fails at any step leaves every secret
-// readable.
+// commit, so an upgrade stopped or abandoned before it leaves a format-2
+// vault (and a stale claim), and one that fails at any step leaves every
+// secret readable. One that got as far as its key copy leaves that too:
+// the copy is that upgrade's alone (written exclusively), and the next
+// unlock holding the lock finishes the upgrade with it, as below.
 //
 // Three guards cover older copies of vlt (0.1 to 0.3), which know nothing
 // of upgrades:
@@ -96,8 +98,10 @@ import (
 //     (restoreUpgrade), keeping the old key again if vlt.retired.age was
 //     lost. Without the lock it saves with the key in vlt.age, which the
 //     copy holding the lock may have. This also finishes an upgrade that
-//     stopped between step 3 and its commit, or whose replacing of vlt.age
-//     may have failed, with the key it kept.
+//     stopped or was abandoned after its key copy, with the key it kept.
+//     A vlt.retired.age that is missing, damaged or left by an earlier
+//     attempt is written again from the key in vlt.age, which this
+//     passphrase opened.
 //   - when the older copy also changed the passphrase, opens with the
 //     passphrase vlt.age now takes, reads what is still on the old key,
 //     and reports the upgrade undone (ErrUpgradeUndone, Store.UpgradeUndone):
