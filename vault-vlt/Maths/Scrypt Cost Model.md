@@ -52,6 +52,7 @@ In format 1 the save cost landed **on the UI goroutine**, because `onSave` → `
 | Unlock | $T'_\text{unlock} = t_s + n\,t_x$ |
 | Save one secret | $T'_\text{save} \approx t_x$ (encrypt only; one list row updated) |
 | Change passphrase | $T'_\text{rekey} = 2\,t_s$ (rewrap one file) |
+| Upgrade from format 2 (once) | $2\,t_s + 2n\,t_x$ (unwrap, wrap the new key; re-encrypt each secret) |
 
 ### Speed-up
 

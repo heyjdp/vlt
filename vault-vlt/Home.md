@@ -15,7 +15,7 @@ created: 2026-10-27
 This vault is the working notebook for the project: architecture notes, the maths behind the crypto choices, review findings, design decisions, and the fix roadmap.
 
 > [!abstract] Current state (2026-10-27)
-> Every finding from the [[2026-10-27 Code Review|latest review]] is fixed. The changes include a vault key with one scrypt per unlock (format 2; format 3 since [[F54 Post-quantum vault key]] makes that key post-quantum), atomic writes, all vault I/O off the UI thread, real-inactivity auto-lock, correct clipboard clearing, persisted settings, a working CI pipeline and a headless UI test suite. See the [[Roadmap]].
+> Every finding from the [[2026-10-27 Code Review|latest review]] is fixed. The changes include a vault key with one scrypt per unlock (format 2; format 3, which makes that key post-quantum, is proposed in [[F54 Post-quantum vault key]]), atomic writes, all vault I/O off the UI thread, real-inactivity auto-lock, correct clipboard clearing, persisted settings, a working CI pipeline and a headless UI test suite. See the [[Roadmap]].
 
 ## Map of content
 

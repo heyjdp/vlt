@@ -276,8 +276,9 @@ func create(fsys vaultFS, loc Location, passphrase string, log *slog.Logger, o o
 // derivation. A format-2 vault (an X25519 vault key) is upgraded to a
 // post-quantum key once Open holds its lock, costing one more scrypt and a
 // rewrite of every secret, once (see migrate.go); while another copy of vlt
-// has it open it is left as it is, for a later unlock. An upgrade that
-// can't be made or finished is logged and left for a later unlock; it
+// has it open, or in the Open that finished a format-1 migration, it is
+// left as it is, for a later unlock. An upgrade that can't be made or
+// finished is logged and left for a later unlock; it
 // fails Open only if ctx is cancelled. A legacy format-1 vault is migrated
 // in place first, costing about one scrypt per secret, once; an
 // interrupted one is resumed, and one that fails fails Open. Open returns

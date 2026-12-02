@@ -121,7 +121,7 @@ func (f cancelAfterFirstWrite) WriteFileAtomic(name string, data []byte) error {
 	return err
 }
 
-func TestUpgrade_CancelledUpgradeFailsOpenAndResumes(t *testing.T) {
+func TestUpgrade_CancelledUpgradeFailsOpenAndUpgradesNextTime(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	rels := writeFormat2(t, dir, "a", "b", "c")

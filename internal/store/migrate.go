@@ -58,15 +58,33 @@ import (
 // be told about the upgrade. The Store reads such a file with the retired
 // key, and saving it again moves it to the new key. So step 6 only tidies:
 // a secret it can't rewrite stays readable, and the next Open that holds
-// the lock tries again. Nothing before the commit encrypts anything to the
-// new key, so an upgrade stopped before it leaves a format-2 vault (and a
-// stale claim, which the next upgrade removes), and one that fails at any
-// step leaves every secret readable.
+// the lock tries again. No secret is encrypted to the new key before the
+// commit, so an upgrade stopped before it leaves a format-2 vault (and a
+// stale claim), and one that fails at any step leaves every secret
+// readable.
 //
-// An upgrade never runs in the Open that finished a format-1 migration: an
-// older copy of vlt may be finishing the same migration, unlocked, and would
-// write its X25519 key back into vlt.age after the commit. It waits for the
-// next unlock.
+// Three guards cover older copies of vlt (0.1 to 0.3), which know nothing
+// of upgrades:
+//
+//   - An upgrade never runs in the Open that resumed or finished a format-1
+//     migration: an older copy may be finishing the same migration,
+//     unlocked, and would write its X25519 key into vlt.age after the
+//     commit. It waits for the next unlock.
+//   - ChangePassphrase re-reads vlt.age just before replacing it, and
+//     refuses, unchanged, if another copy changed it meanwhile
+//     (errKeyFileChanged), so it never brings back a key the vault no
+//     longer uses or undoes another copy's change.
+//   - Every Open that reads a key from vlt.age removes a stale claim, with
+//     or without the lock (removeStaleClaim), since older vlt can't open a
+//     vault that has one. If it is another copy's live claim, that copy's
+//     check before its commit stops it.
+//
+// An older copy already in the middle of writing vlt.age (finishing a
+// format-1 migration that spans two of this version's unlocks, or changing
+// the passphrase without holding the lock, in the few seconds of the
+// commit) can still write its key back after the commit; secrets already
+// rewritten to the new key are then unreadable. Older copies should be quit
+// before a vault is upgraded.
 //
 // An upgrade, and the rewrite of step 6, runs only while the Store holds the
 // vault's lock, so that a copy of vlt editing the vault doesn't have an edit

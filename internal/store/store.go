@@ -429,8 +429,9 @@ func (s *Store) openSecret(file string, ciphertext []byte) (*Secret, error) {
 	return &secret, nil
 }
 
-// decrypt decrypts a vault file: with the retired key if it has one and the
-// file is encrypted to an X25519 key, and with the vault key otherwise.
+// decrypt decrypts a vault file: a file encrypted to an X25519 key in a
+// post-quantum vault with the retired key (errNoRetiredKey if there is
+// none), and any other file with the vault key.
 func (s *Store) decrypt(ciphertext []byte) ([]byte, error) {
 	if hasStanza(ciphertext, "X25519") && s.id.PostQuantum() {
 		if s.retired == nil {
@@ -444,7 +445,7 @@ func (s *Store) decrypt(ciphertext []byte) ([]byte, error) {
 // errNoRetiredKey marks a file encrypted to an X25519 key in a vault whose
 // key is post-quantum and that has no vlt.retired.age to read it with, as a
 // copy made by an older vlt after the upgrade has.
-var errNoRetiredKey = errors.New("the file is encrypted to the vault's previous key, and " + retiredFile + " is missing or can't be read; copy it from where the vault was before it was moved")
+var errNoRetiredKey = errors.New("the file is encrypted to the vault's previous key, and " + retiredFile + " is missing or can't be read; if the vault was moved, copy it from the old place")
 
 // errInvalidSecret marks a file that decrypts and parses but holds no
 // usable secret.
