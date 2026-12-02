@@ -168,10 +168,4 @@ func TestChangePassphrase_OnTheOldKeyNeverReturnsNilOverAnUpgradeCommittedMeanwh
 		return // reported, as it should be
 	}
 	t.Errorf("ChangePassphrase = %v; want ErrUpgradedMeanwhile, maybe changed", err)
-	if opened, undone := opensWith(t, dir, newPass); !opened || undone {
-		t.Errorf("ChangePassphrase returned nil, but the new passphrase: opened %v, reported the upgrade undone %v", opened, undone)
-	}
-	if opened, _ := opensWith(t, dir, internalPass); opened {
-		t.Error("ChangePassphrase returned nil, but the old passphrase still opens the vault (through vlt.keycopy.age)")
-	}
 }

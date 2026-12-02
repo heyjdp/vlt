@@ -14,11 +14,10 @@ import (
 // the upgrade, and saved "d" with that key. The vault also holds one damaged
 // file encrypted to an X25519 key (a sync conflict cut it short): its header
 // is intact, its body truncated. Unlocking with the passphrase from before
-// the older copy's change, holding the lock, goes through openKeyCopy; then
-// retiredReadsEverything fails on the damaged file, as it would on a file
-// no key reads, and the upgrade is never put back, at this unlock or any
-// later one, while the user is told an older copy undid the upgrade and
-// vlt.retired.age is missing (neither holds). rewriteFile leaves the same
+// the older copy's change, holding the lock, goes through openKeyCopy; the
+// check before putting the upgrade back must not take the damaged file,
+// which no key reads, for a secret on another key, or the upgrade is never
+// put back, at this unlock or any later one. rewriteFile leaves the same
 // file alone as "another vault's file, or damaged"; the check needs to as
 // well, e.g. by asking only that the retired key unwraps each X25519 file's
 // header.
@@ -195,10 +194,7 @@ func TestChangePassphrase_OnTheOldKeyIsUncertainWhenTheKeyCopyCantBeStated(t *te
 	if stats.Load() < 2 {
 		t.Fatalf("vlt.keycopy.age was stat'ed %d times; the scenario needs the check after the write", stats.Load())
 	}
-	if ChangeOf(err) != Changed {
-		return // reported, as it should be
-	}
-	if opened, _ := opensWith(t, dir, internalPass); opened {
-		t.Error("ChangePassphrase returned nil, but the old passphrase still opens the vault (through vlt.keycopy.age)")
+	if ChangeOf(err) != MaybeChanged || !errors.Is(err, ErrUpgradedMeanwhile) {
+		t.Errorf("ChangePassphrase = %v; want ErrUpgradedMeanwhile, maybe changed", err)
 	}
 }

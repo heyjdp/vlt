@@ -83,7 +83,7 @@ func TestUpgrade_AnAbandonedCommitsKeyCopyWriteBackNeverRevivesTheOldPassphrase(
 		t.Fatalf("setup: X put the key back %v, Y changed the passphrase %v; the scenario needs both", restored.Load(), changed.Load())
 	}
 
-	if opened, _ := opensWith(t, dir, internalPass); opened {
+	if opensWith(t, dir, internalPass) {
 		t.Error("Y's ChangePassphrase returned nil, but the old passphrase opens the vault again (B wrote vlt.keycopy.age back under it)")
 	}
 }

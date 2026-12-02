@@ -24,22 +24,20 @@ func (f firstKeySwapFails) WriteFileAtomic(name string, data []byte) error {
 	return f.vaultFS.WriteFileAtomic(name, data)
 }
 
-// opensWith reports whether passphrase opens the vault in dir, and if it
-// does, whether the Store reports the upgrade undone. The Store is closed
-// before it returns.
-func opensWith(t *testing.T, dir, passphrase string) (opened, undone bool) {
+// opensWith reports whether passphrase opens the vault in dir. The Store is
+// closed before it returns.
+func opensWith(t *testing.T, dir, passphrase string) bool {
 	t.Helper()
 	s, err := Open(context.Background(), dir, passphrase, quiet(), WithWorkFactor(10))
 	if err != nil {
 		if !errors.Is(err, ErrWrongPassphrase) {
 			t.Fatalf("Open with %q: %v", passphrase, err)
 		}
-		return false, false
+		return false
 	}
-	undone = s.UpgradeUndone()
 	s.Close()
 	<-s.Closed()
-	return true, undone
+	return true
 }
 
 // An upgrade whose commit may have failed leaves the new key in
@@ -68,7 +66,7 @@ func TestChangePassphrase_AfterACommitThatMayHaveFailedTheOldPassphraseOpensNoth
 	if ChangeOf(err) != Unchanged || !errors.Is(err, errUpgradeUnderway) {
 		t.Fatalf("ChangePassphrase = %v; want errUpgradeUnderway, unchanged", err)
 	}
-	if opened, _ := opensWith(t, dir, newPass); opened {
+	if opensWith(t, dir, newPass) {
 		t.Error("ChangePassphrase returned Unchanged, but the new passphrase opens the vault")
 	}
 }
