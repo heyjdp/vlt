@@ -76,7 +76,24 @@ type Store struct {
 	// upgrade replaced and keeps (see migrate.go): it reads files still
 	// encrypted to it. Nothing is encrypted to it.
 	retired *crypto.Identity
-	log     *slog.Logger
+	// unconfirmed, if set, is the post-quantum key an upgrade committed, read
+	// from vlt.unconfirmed.age, while vlt.age holds an X25519 key again: it
+	// reads files encrypted to it, and nothing is encrypted to it until
+	// restoreKey is written back to vlt.age.
+	unconfirmed *crypto.Identity
+	// restoreKey is vlt.unconfirmed.age, which upgradeKey writes back to
+	// vlt.age once it holds the lock, when an older copy of vlt put the old
+	// key back after the upgrade's commit.
+	restoreKey []byte
+	// undone records that vlt.age holds an X25519 key again after an
+	// upgrade, and this Store can't put the upgrade's key back (ErrUpgradeUndone).
+	undone bool
+	// confirmPending records that vlt.unconfirmed.age is left to remove
+	// once a later unlock holding the lock finds the post-quantum key in
+	// vlt.age, upgradedAt (if set) at least confirmAfter ago.
+	confirmPending bool
+	upgradedAt     *time.Time
+	log            *slog.Logger
 
 	opts options
 
@@ -431,16 +448,33 @@ func (s *Store) openSecret(file string, ciphertext []byte) (*Secret, error) {
 
 // decrypt decrypts a vault file: a file encrypted to an X25519 key in a
 // post-quantum vault with the retired key (errNoRetiredKey if there is
-// none), and any other file with the vault key.
+// none); a post-quantum file in a vault whose key an older copy put back
+// with the unconfirmed key (ErrUpgradeUndone if there is none); and any
+// other file with the vault key.
 func (s *Store) decrypt(ciphertext []byte) ([]byte, error) {
-	if hasStanza(ciphertext, "X25519") && s.id.PostQuantum() {
+	switch {
+	case hasStanza(ciphertext, "X25519") && s.id.PostQuantum():
 		if s.retired == nil {
 			return nil, errNoRetiredKey
 		}
 		return crypto.Decrypt(s.retired, ciphertext)
+	case s.unconfirmed != nil && hasStanza(ciphertext, "mlkem768x25519"):
+		return crypto.Decrypt(s.unconfirmed, ciphertext)
+	case s.undone && hasStanza(ciphertext, "mlkem768x25519"):
+		return nil, ErrUpgradeUndone
 	}
 	return crypto.Decrypt(s.id, ciphertext)
 }
+
+// ErrUpgradeUndone is returned for a secret this Store can't read because
+// an older copy of vlt (0.1 to 0.3) put the vault's previous key back in
+// vlt.age, under another passphrase, after this version upgraded the vault
+// to a post-quantum key: secrets saved with the new key since can't be read
+// with that passphrase. Unlocking with the passphrase from before the older
+// copy's change reads them all and finishes the upgrade, returning the
+// vault to that passphrase. ChangePassphrase returns it too, unchanged,
+// since a new passphrase would lose the way back. See Store.UpgradeUndone.
+var ErrUpgradeUndone = errors.New("an older copy of vlt undid this vault's upgrade to a post-quantum key when it changed the passphrase; to read the secrets saved since, quit older copies and unlock with the passphrase from before that change")
 
 // errNoRetiredKey marks a file encrypted to an X25519 key in a vault whose
 // key is post-quantum and that has no vlt.retired.age to read it with, as a
@@ -456,8 +490,9 @@ var errInvalidSecret = errors.New("file is not a valid secret")
 var errMisplaced = errors.New("file holds a secret from another place in the vault")
 
 // CopyTo copies the format marker, every group folder with its secret
-// files, the retired key (vlt.retired.age, after a format upgrade), and
-// last the wrapped vault key into the vault location dest (local, or on a
+// files, the retired and unconfirmed keys (vlt.retired.age and
+// vlt.unconfirmed.age, after a format upgrade), and last the wrapped vault
+// key into the vault location dest (local, or on a
 // server). A vault kept inside this one's folder is not one of its groups,
 // so it is left behind. An open Store never has a migration in progress,
 // and vlt.migrating.age is never needed to read the vault, so it is not
@@ -502,9 +537,11 @@ func (s *Store) copyTo(ctx context.Context, dst vaultFS) error {
 	if err := s.copySecrets(ctx, dst, done); err != nil {
 		return err
 	}
-	if !done[retiredFile] {
-		if err := s.copyFile(ctx, dst, retiredFile); err != nil {
-			return err
+	for _, name := range []string{retiredFile, unconfirmedFile} {
+		if !done[name] {
+			if err := s.copyFile(ctx, dst, name); err != nil {
+				return err
+			}
 		}
 	}
 	return s.copyKey(ctx, dst)
@@ -543,7 +580,7 @@ func (s *Store) resumable(ctx context.Context, dst vaultFS) (map[string]bool, er
 	}
 	done := make(map[string]bool, len(paths)+1)
 	stale := false
-	for _, name := range append(paths, formatFile, retiredFile) {
+	for _, name := range append(paths, formatFile, retiredFile, unconfirmedFile) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
@@ -558,7 +595,7 @@ func (s *Store) resumable(ctx context.Context, dst vaultFS) (map[string]bool, er
 			stale = true
 		case copiedForeign:
 			return nil, ErrVaultExists
-		case copiedMissing: // only the marker or the retired key can be missing
+		case copiedMissing: // only the marker, retired or unconfirmed key can be missing
 		}
 	}
 	if stale {
@@ -598,7 +635,7 @@ func (s *Store) compareCopied(dst vaultFS, name string) (copiedState, error) {
 		return copiedSame, nil
 	case err != nil && !errors.Is(err, fs.ErrNotExist):
 		return 0, err
-	case name == formatFile || name == retiredFile:
+	case name == formatFile || name == retiredFile || name == unconfirmedFile:
 		return copiedForeign, nil
 	}
 	plaintext, err := s.decrypt(theirs)

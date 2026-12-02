@@ -429,6 +429,14 @@ func (a *App) unlocked(ctx context.Context, s *store.Store) {
 
 	a.announceRelease()
 
+	if s.UpgradeUndone() {
+		dialog.ShowInformation("Some secrets can't be read",
+			"An older copy of vlt changed this vault's passphrase while this version was upgrading the vault to a post-quantum key, "+
+				"and undid the upgrade. Secrets saved since the upgrade can't be read with this passphrase.\n\n"+
+				"Quit older copies of vlt, then lock the vault and unlock it with the passphrase it had before that change: "+
+				"every secret will be readable again, and the vault goes back to that passphrase.",
+			a.window)
+	}
 	if skipped := s.SkippedFiles(); len(skipped) > 0 {
 		dialog.ShowInformation("Some secrets were not migrated",
 			fmt.Sprintf("%d file(s) could not be decrypted with this passphrase and were left untouched:\n%s",
