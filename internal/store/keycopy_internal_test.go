@@ -166,8 +166,8 @@ func TestOpen_AnUpgradeUndoneByAnOlderCopysPassphraseChangeIsReportedAndKept(t *
 	if err != nil {
 		t.Fatalf("the passphrase vlt.age now takes must open the vault: %v", err)
 	}
-	if !s.UpgradeUndone() {
-		t.Error("UpgradeUndone = false; want true")
+	if !s.UpgradeUndone() || s.UpgradeUndoneReason() != UndoneOtherPassphrase {
+		t.Errorf("UpgradeUndone = %v, reason %d; want true, UndoneOtherPassphrase", s.UpgradeUndone(), s.UpgradeUndoneReason())
 	}
 	assertReadable(t, s, "d")
 	for _, name := range []string{"a", "b", "c"} {
@@ -263,6 +263,9 @@ func TestOpen_AnUndoneUpgradeWithAnotherOldKeyIsLeftAlone(t *testing.T) {
 	s := openAt(t, dir)
 	if s.id.PostQuantum() {
 		t.Fatal("the upgrade was recovered over a key it didn't replace")
+	}
+	if s.UpgradeUndoneReason() != UndoneOtherKey {
+		t.Errorf("UpgradeUndoneReason = %d; want UndoneOtherKey", s.UpgradeUndoneReason())
 	}
 	s.Close()
 	<-s.Closed()
@@ -457,7 +460,10 @@ func TestUpgrade_AKeySwapThatMayHaveFailedKeepsTheNewKeyForTheNextUnlock(t *test
 	assertPostQuantum(t, dir, rels)
 }
 
-func TestUpgrade_AKeySwapThatSurelyFailedLeavesNoKeyCopyToBlockAPassphraseChange(t *testing.T) {
+// An upgrade whose commit failed keeps its key copy: the Store on the
+// X25519 key refuses a passphrase change, which the key copy's passphrase
+// would undo, and the next unlock finishes the upgrade.
+func TestUpgrade_AKeySwapThatFailedLeavesItsKeyCopyAndBlocksAPassphraseChangeUntilFinished(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	writeFormat2(t, dir, "a")
@@ -466,11 +472,18 @@ func TestUpgrade_AKeySwapThatSurelyFailedLeavesNoKeyCopyToBlockAPassphraseChange
 	if s.id.PostQuantum() {
 		t.Fatal("the upgrade committed although vlt.age couldn't be replaced")
 	}
-	if exists(t, filepath.Join(dir, keyCopyFile)) {
-		t.Fatalf("an upgrade whose commit surely failed left %s", keyCopyFile)
+	if err := s.ChangePassphrase(context.Background(), internalPass, "a-new-passphrase"); ChangeOf(err) != Unchanged || !errors.Is(err, errUpgradeUnderway) {
+		t.Fatalf("ChangePassphrase = %v; want errUpgradeUnderway, unchanged", err)
 	}
-	if err := s.ChangePassphrase(context.Background(), internalPass, "a-new-passphrase"); err != nil {
-		t.Fatalf("ChangePassphrase = %v; want it made", err)
+	s.Close()
+	<-s.Closed()
+
+	again := openAt(t, dir)
+	if !again.id.PostQuantum() {
+		t.Fatal("the next unlock didn't finish the upgrade")
+	}
+	if err := again.ChangePassphrase(context.Background(), internalPass, "a-new-passphrase"); err != nil {
+		t.Fatalf("ChangePassphrase after the upgrade = %v", err)
 	}
 }
 
@@ -498,8 +511,8 @@ func TestGet_SaysTheUpgradeWasUndoneForASecretOnTheOldKeyItCantRead(t *testing.T
 	}
 
 	s := openAt(t, dir)
-	if !s.UpgradeUndone() {
-		t.Error("UpgradeUndone = false; want true")
+	if !s.UpgradeUndone() || s.UpgradeUndoneReason() != UndoneNoRetiredKey {
+		t.Errorf("UpgradeUndone = %v, reason %d; want true, UndoneNoRetiredKey", s.UpgradeUndone(), s.UpgradeUndoneReason())
 	}
 	assertReadable(t, s, "a", "b", "c")
 	if _, err := s.Get(context.Background(), "d", "work"); !errors.Is(err, ErrUpgradeUndone) {
@@ -548,5 +561,15 @@ func TestOpen_PuttingAnUpgradeBackKeepsAKeyCopyRemovedMeanwhile(t *testing.T) {
 	assertReadable(t, s, "a", "b", "c")
 	if !bytes.Equal(fileBytes(t, filepath.Join(dir, keyCopyFile)), fileBytes(t, filepath.Join(dir, keyFile))) {
 		t.Errorf("the upgrade was put back without a key copy beside it")
+	}
+}
+
+func TestUpgradeUndoneReason_IsNotUndoneOnceTheUpgradeIsPutBack(t *testing.T) {
+	t.Parallel()
+	dir, oldKey := upgradedVault(t)
+	revert(t, dir, oldKey, internalPass, true)
+	s := openAt(t, dir)
+	if s.UpgradeUndone() || s.UpgradeUndoneReason() != NotUndone {
+		t.Errorf("UpgradeUndone = %v, reason %d; want false, NotUndone", s.UpgradeUndone(), s.UpgradeUndoneReason())
 	}
 }

@@ -622,14 +622,8 @@ func (s *Store) changePassphrase(ctx context.Context, oldPass, newPass string) e
 	// vault key wrapped to the old passphrase; it must not outlive it.
 	s.removeStaleClaim()
 	if s.id.PostQuantum() {
-		// A key copy that appeared after moveKeyCopy looked (an abandoned
-		// upgrade writing its copy back) holds the key under the old
-		// passphrase: it takes the new one too.
-		if _, err := s.fs.Stat(keyCopyFile); err == nil && !s.unchanged(keyCopyFile, wrapped) {
-			if err := s.fs.WriteFileAtomic(keyCopyFile, wrapped); err != nil {
-				return uncertainWriteError{err: fmt.Errorf("%s may still hold the vault key under the old passphrase: %w", keyCopyFile, err)}
-			}
-		}
+		// Nothing removes a key copy, and an upgrade starts only from an
+		// X25519 key, so none can appear after moveKeyCopy looked.
 		return nil
 	}
 	// An upgrade writes its key copy before its commit: one there now means
@@ -722,6 +716,36 @@ func (s *Store) SkippedFiles() []string {
 // changed. See ErrUpgradeUndone for how to recover them.
 func (s *Store) UpgradeUndone() bool {
 	return s.undone
+}
+
+// UndoneReason says why a Store can't put back an upgrade an older copy of
+// vlt undid (see Store.UpgradeUndone).
+type UndoneReason int
+
+const (
+	// NotUndone means the upgrade isn't undone, or this Store put it back.
+	NotUndone UndoneReason = iota
+	// UndoneOtherPassphrase means the key copy doesn't open with the passphrase
+	// vlt.age takes. An older copy changed the passphrase; the passphrase
+	// from before that change puts the upgrade back.
+	UndoneOtherPassphrase
+	// UndoneNoRetiredKey means the Store was unlocked with the passphrase from before an
+	// older copy's change, but vlt.retired.age is missing or can't be
+	// read, so secrets on the previous key can only be read with the
+	// passphrase vlt.age takes now.
+	UndoneNoRetiredKey
+	// UndoneOtherKey means vlt.age holds an X25519 key other than the one the
+	// upgrade replaced, or a secret is encrypted to one (see
+	// UpgradeBlockedBy), which only vlt.age may still hold.
+	UndoneOtherKey
+)
+
+// UpgradeUndoneReason says why UpgradeUndone is true, or NotUndone.
+func (s *Store) UpgradeUndoneReason() UndoneReason {
+	if !s.undone {
+		return NotUndone
+	}
+	return s.undoneWhy
 }
 
 // UpgradeBlockedBy returns, when the upgrade is undone because a secret

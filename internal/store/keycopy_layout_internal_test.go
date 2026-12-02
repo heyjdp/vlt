@@ -14,10 +14,11 @@ import (
 
 // An older copy put the old key back under the same passphrase, but
 // vlt.retired.age is not the one the key copy's upgrade kept (another
-// upgrade's, or damaged). The Store must not put the key copy back in
-// vlt.age: that file is then the only one holding the old key, and what an
-// older copy goes on saving with it would become unreadable.
-func TestOpen_LeavesVltAgeAloneWhenTheRetiredKeyIsntTheKeyCopys(t *testing.T) {
+// upgrade's, or damaged). The key in vlt.age, opened with this passphrase,
+// is the old key: putting the upgrade back keeps it again in
+// vlt.retired.age, so what an older copy saved, and saves later, stays
+// readable.
+func TestOpen_PutsTheUpgradeBackKeepingTheKeyInVltAgeWhenTheRetiredKeyIsntTheKeyCopys(t *testing.T) {
 	t.Parallel()
 	dir, oldKey := upgradedVault(t)
 	revert(t, dir, oldKey, internalPass, true)
@@ -34,18 +35,15 @@ func TestOpen_LeavesVltAgeAloneWhenTheRetiredKeyIsntTheKeyCopys(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, retiredFile), foreign, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	before := fileBytes(t, filepath.Join(dir, keyFile))
 
 	s := openAt(t, dir)
-	if !s.UpgradeUndone() {
-		t.Error("UpgradeUndone = false; want true: the upgrade can't be put back")
+	if s.UpgradeUndone() {
+		t.Error("UpgradeUndone = true; want the upgrade put back")
 	}
 	assertReadable(t, s, "a", "b", "c", "d")
 	s.Close()
 	<-s.Closed()
-	if !bytes.Equal(before, fileBytes(t, filepath.Join(dir, keyFile))) {
-		t.Fatal("vlt.age was replaced although vlt.retired.age doesn't hold the old key")
-	}
+	assertRetiredHolds(t, dir, oldKey)
 
 	// An older copy saves again with the key in vlt.age.
 	writeSecretsTo(t, dir, oldKey, "e")

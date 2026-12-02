@@ -249,6 +249,9 @@ func (s *Store) upgradeKey(ctx context.Context, passphrase string) error {
 	case s.undone:
 		s.log.Warn("vault key upgrade postponed: an older copy of vlt undid the last one", "location", s.loc.String())
 		return nil
+	case s.pqKey != nil:
+		// A key copy this Store can't put back yet: no new upgrade over it.
+		return nil
 	case !s.id.PostQuantum() && s.migrated:
 		// An older copy of vlt may be finishing the same format-1 migration,
 		// and would put this key back in vlt.age after the commit.
@@ -302,31 +305,13 @@ func (s *Store) commitNewKey(passphrase string) bool {
 		s.log.Warn("vault key upgrade postponed", "location", s.loc.String(), "err", err)
 		return false
 	}
-	keptCopy := false
+	// An abandoned upgrade leaves a key copy it wrote: written exclusively,
+	// it is this upgrade's alone, and another copy may already have put
+	// its key in vlt.age (see holdKeyCopy), or the replacing of vlt.age
+	// may have landed. The next unlock that holds the lock finishes the
+	// upgrade with it. Only the claim goes.
 	abandon := func(why string, err error) bool {
 		newKey.Zero()
-		// Not if vlt.age holds this key after all: another copy put it
-		// there, taking this upgrade's key copy for an undone upgrade's.
-		if keptCopy && s.unchanged(keyCopyFile, wrapped) && !s.unchanged(keyFile, wrapped) {
-			if err := s.fs.Remove(keyCopyFile); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				s.log.Warn("cannot remove "+keyCopyFile, "err", err)
-			}
-			// Another copy may have put this key in vlt.age just before
-			// the removal; it then needs its copy back. If vlt.age changed
-			// again meanwhile (a passphrase change that found no key copy
-			// to move), the copy, under the old passphrase, goes again.
-			if s.unchanged(keyFile, wrapped) {
-				err := s.fs.WriteFileExclusive(keyCopyFile, wrapped)
-				switch {
-				case err == nil && !s.unchanged(keyFile, wrapped) && s.unchanged(keyCopyFile, wrapped):
-					if err := s.fs.Remove(keyCopyFile); err != nil && !errors.Is(err, fs.ErrNotExist) {
-						s.log.Warn("cannot remove "+keyCopyFile, "err", err)
-					}
-				case err != nil && !errors.Is(err, fs.ErrExist):
-					s.log.Warn("cannot keep a copy of the vault key", "err", err)
-				}
-			}
-		}
 		if s.unchanged(migratingFile, wrapped) {
 			s.removeStaleClaim()
 		}
@@ -342,7 +327,6 @@ func (s *Store) commitNewKey(passphrase string) bool {
 	if err := s.fs.WriteFileExclusive(keyCopyFile, wrapped); err != nil {
 		return abandon("cannot keep a copy of the new key", err)
 	}
-	keptCopy = true
 	retired, err := crypto.WrapIdentityToKey(newKey, s.id)
 	if err == nil {
 		err = s.fs.WriteFileAtomic(retiredFile, retired)
@@ -354,12 +338,8 @@ func (s *Store) commitNewKey(passphrase string) bool {
 		return abandon("the vault changed during the upgrade", nil)
 	}
 	if err := s.fs.WriteFileAtomic(keyFile, wrapped); err != nil {
-		// If it may have been replaced after all (a lost reply), this
-		// Store's saves with the old key are still read with the kept one,
-		// and the new key must stay in vlt.keycopy.age: the next unlock
-		// finds it in one file or the other, and finishes the upgrade with
-		// it. A write that certainly failed is abandoned like any other.
-		keptCopy = keptCopy && !writeUncertain(err)
+		// If it was replaced after all (a lost reply), this Store's saves
+		// with the old key are still read with the kept one.
 		return abandon("cannot replace vlt.age", err)
 	}
 
@@ -387,7 +367,7 @@ func (s *Store) commitNewKey(passphrase string) bool {
 // since copies of vlt holding the key in vlt.age must read what this one
 // saves.
 func (s *Store) holdKeyCopy(passphrase string, data []byte) {
-	s.undone = true
+	s.undone, s.undoneWhy = true, UndoneOtherPassphrase
 	s.opts.kdf()
 	next, err := crypto.UnwrapIdentity(passphrase, data)
 	if err != nil || !next.PostQuantum() {
@@ -398,23 +378,32 @@ func (s *Store) holdKeyCopy(passphrase string, data []byte) {
 			"location", s.loc.String(), "err", err)
 		return
 	}
-	s.pqKey = next
-	if _, err := s.fs.Stat(retiredFile); errors.Is(err, fs.ErrNotExist) {
-		// Lost (or not copied): the old key is the one in vlt.age, and
-		// restoreUpgrade keeps it again.
-		s.undone, s.restoreKey, s.rekeepRetired = false, data, true
+	s.pqKey, s.undone = next, false
+	retiredData, err := readOptional(s.fs, retiredFile)
+	if err != nil {
+		// Can't tell now; upgradeKey leaves it for a later unlock.
+		s.log.Warn("cannot read "+retiredFile+"; the vault's upgrade is put back at a later unlock", "err", err)
 		return
 	}
-	retired := loadRetired(s.fs, next, s.log)
+	var retired *crypto.Identity
+	if retiredData != nil {
+		retired, _ = crypto.UnwrapIdentityWithKey(next, retiredData)
+	}
 	if retired == nil {
+		// Lost, damaged, or left by an earlier upgrade that stopped before
+		// its key copy: no key it holds is readable with this one. The old
+		// key is the one in vlt.age, opened with this passphrase, and
+		// restoreUpgrade keeps it again.
+		s.restoreKey, s.rekeepRetired = data, true
 		return
 	}
 	defer retired.Zero()
 	if same, err := sameKey(retired, s.id); err != nil || !same {
+		s.undone, s.undoneWhy = true, UndoneOtherKey
 		s.log.Warn("vlt.age holds an X25519 key the vault's upgrade didn't replace; the upgrade is left alone", "location", s.loc.String())
 		return
 	}
-	s.undone, s.restoreKey = false, data
+	s.restoreKey = data
 }
 
 // openKeyCopy opens a vault whose vlt.age (data) doesn't open with
@@ -447,8 +436,8 @@ func openKeyCopy(fsys vaultFS, loc Location, passphrase string, data []byte, log
 		// vlt.age is then the only file holding the old key, and secrets
 		// an older copy saved with it: it must not be replaced. Read what
 		// the new key reads; save nothing (seal).
-		s.undone = true
-		log.Warn("unlocked with the passphrase from before an older copy of vlt changed it, but "+retiredFile+" is missing: only secrets on the new key can be read",
+		s.undone, s.undoneWhy = true, UndoneNoRetiredKey
+		log.Warn("unlocked with the passphrase from before an older copy of vlt changed it, but "+retiredFile+" is missing or can't be read: only secrets on the new key can be read",
 			"location", loc.String())
 		return s
 	}
@@ -483,7 +472,7 @@ func (s *Store) restoreUpgrade(ctx context.Context) (bool, error) {
 			// vlt.age, which this Store can't open, may hold a key other
 			// than the retired one, with secrets on it: it must not be
 			// replaced.
-			s.undone, s.undoneBy = true, blocking
+			s.undone, s.undoneWhy, s.undoneBy = true, UndoneOtherKey, blocking
 			s.log.Warn("vault key upgrade not put back: a secret on an X25519 key isn't on the key the upgrade replaced",
 				"location", s.loc.String(), "path", blocking)
 			return false, nil

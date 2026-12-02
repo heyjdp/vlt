@@ -90,7 +90,8 @@ type Store struct {
 	undone bool
 	// undoneBy is the secret file that stopped an upgrade being put back
 	// (see UpgradeBlockedBy).
-	undoneBy string
+	undoneBy  string
+	undoneWhy UndoneReason
 	// oldKeyUnverified records that the X25519 key this Store holds as
 	// s.id is the retired one, assumed to be the one in vlt.age, which this
 	// Store couldn't open (openKeyCopy): it saves nothing until the upgrade

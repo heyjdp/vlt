@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
-	"sync/atomic"
 	"testing"
+
+	"github.com/heyjdp/vlt/internal/crypto"
 )
 
 // keyCopyWriteFails fails every atomic write of vlt.keycopy.age.
@@ -60,7 +62,7 @@ func TestChangePassphrase_IsRefusedWhenTheKeyCopyCantBeRewrapped(t *testing.T) {
 	assertReadable(t, again, "a", "b", "c")
 }
 
-func TestUpgrade_AnAbandonedCommitLeavesNoKeyCopy(t *testing.T) {
+func TestUpgrade_AnAbandonedCommitLeavesItsKeyCopyForTheNextUnlockToFinish(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	writeFormat2(t, dir, "a")
@@ -75,12 +77,24 @@ func TestUpgrade_AnAbandonedCommitLeavesNoKeyCopy(t *testing.T) {
 		}}
 	}))
 	assertNotUpgraded(t, s, dir, before)
-	// Left behind, it would make the next unlock take the vault for one
-	// whose upgrade an older copy undid.
-	if exists(t, filepath.Join(dir, keyCopyFile)) {
-		t.Errorf("the abandoned upgrade left its key in %s", keyCopyFile)
-	}
 	assertReadable(t, s, "a")
+	kept, err := crypto.UnwrapIdentity(internalPass, fileBytes(t, filepath.Join(dir, keyCopyFile)))
+	if err != nil {
+		t.Fatalf("the abandoned upgrade left no key copy: %v", err)
+	}
+	defer kept.Zero()
+	s.Close()
+	<-s.Closed()
+	if err := os.Remove(filepath.Join(dir, migratingFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		t.Fatal(err)
+	}
+
+	// The key copy is this upgrade's alone; the next unlock finishes it.
+	again := openAt(t, dir)
+	if mustPublicKey(t, again.id) != mustPublicKey(t, kept) {
+		t.Error("the next unlock didn't finish the upgrade with the key copy's key")
+	}
+	assertReadable(t, again, "a")
 }
 
 func TestChangePassphrase_ThatCantReplaceVltAgeLeavesNeitherFileOnTheNewPassphrase(t *testing.T) {
@@ -99,44 +113,5 @@ func TestChangePassphrase_ThatCantReplaceVltAgeLeavesNeitherFileOnTheNewPassphra
 	}
 	if _, err := Open(context.Background(), dir, "a-new-passphrase", quiet(), WithWorkFactor(10)); !errors.Is(err, ErrWrongPassphrase) {
 		t.Errorf("Open with the passphrase that wasn't set = %v; want ErrWrongPassphrase", err)
-	}
-}
-
-// A key copy that appears after the passphrase change looked for one (an
-// abandoned upgrade writing its copy back, under the old passphrase) is
-// moved to the new passphrase too.
-func TestChangePassphrase_MovesAKeyCopyThatAppearedDuringTheChange(t *testing.T) {
-	t.Parallel()
-	dir, _ := upgradedVault(t)
-	if err := os.Remove(filepath.Join(dir, keyCopyFile)); err != nil {
-		t.Fatal(err)
-	}
-	oldWrapped := fileBytes(t, filepath.Join(dir, keyFile))
-
-	var armed, ran atomic.Bool
-	s := openAt(t, dir, withFS(func(f vaultFS) vaultFS {
-		return afterStat{vaultFS: f, name: keyCopyFile, then: func(f vaultFS) {
-			if !armed.CompareAndSwap(true, false) {
-				return
-			}
-			if err := f.WriteFileExclusive(keyCopyFile, oldWrapped); err != nil {
-				t.Error(err)
-				return
-			}
-			ran.Store(true)
-		}}
-	}))
-	armed.Store(true)
-	if err := s.ChangePassphrase(context.Background(), internalPass, "a-new-passphrase"); err != nil {
-		t.Fatalf("ChangePassphrase = %v", err)
-	}
-	if !ran.Load() {
-		t.Fatal("the key copy never appeared; the scenario needs it to")
-	}
-	s.Close()
-	<-s.Closed()
-
-	if _, err := Open(context.Background(), dir, internalPass, quiet(), WithWorkFactor(10)); !errors.Is(err, ErrWrongPassphrase) {
-		t.Errorf("Open with the old passphrase = %v; want ErrWrongPassphrase", err)
 	}
 }
