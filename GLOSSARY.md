@@ -18,7 +18,7 @@ _Avoid_: conversion, update (that is a new version of vlt)
 
 **Retired key**:
 The vault key a format-2 vault had before its format upgrade, kept, encrypted to the new vault key, so that secrets still encrypted to it stay readable.
-_Avoid_: kept key, old key (in docs)
+_Avoid_: kept key, previous key
 
 **Passphrase**:
 What the person chooses when creating a vault and types to unlock it; vlt never stores or keeps it.
