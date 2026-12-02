@@ -40,6 +40,7 @@ files:
   - internal/store/keycopy_reasons_internal_test.go
   - internal/store/keycopy_abandon_more_internal_test.go
   - internal/store/keycopy_resumable_internal_test.go
+  - internal/store/keycopy_lostreply_internal_test.go
   - internal/store/keycopy_retry_internal_test.go
   - internal/store/export_test.go
   - internal/store/vault_test.go
@@ -221,7 +222,7 @@ Known limits: (a) if an unlock is killed or loses its connection between writing
 - [x] The surviving mutants (`TestUpgrade_AnUpgradeThatCantKeepTheOldKeyKeepsItsKeyCopyForAnotherCopyThatPutItBack`, `TestOpen_AnUnreadableRetiredKeyLeavesTheUpgradeForALaterUnlock`, `TestUpgradeUndoneReason_IsOtherKeyWhenASecretBlocksPuttingTheUpgradeBack`, `TestApp_UnlockingAnUndoneVaultShowsTheAdviceForItsReason`, `TestUpgradeUndoneMessage_GivesTheStepsForEachReason`, `TestUpgradeUndoneMessage_SaysVltAgeHoldsAnotherKeyWhenTheRetiredKeyIsPresent`)
 - [x] Independent verification of the tenth version (35f5e6c and 6c26d77): code review found no bugs; both reviews suggested dropping `keptCopy`, done in 6fb537a
 - [x] An abandoned commit removes a key copy whose write reported an error, leaves one another copy replaced, and keeps one whose `vlt.age` write may have landed; the stale-copy rule's vault-level files; the error and dialog texts (`TestUpgrade_AnAbandonedCommitRemovesAKeyCopyWhoseWriteReportedAnError`, `TestUpgrade_AnAbandonedCommitLeavesAKeyCopyAnotherCopyReplaced`, `TestUpgrade_AnUpgradeWhoseVltAgeWriteMayHaveLandedKeepsItsKeyCopy`, `TestCopyTo_ASecretsCopyWhoseVaultFileChangedSinceIsAStaleCopy`, `TestCopyTo_AnIdenticalMarkerDoesntMakeAFolderThisVaultsCopy`, `TestErrRestorePending_GivesTheStepsWithoutBlamingAnOlderCopy`, `TestUpgradeUndoneMessage_OtherPassphraseNamesTheRetiredKey`)
-- [ ] Independent verification of the eleventh version (6fb537a)
+- [x] Independent verification of the eleventh version (6fb537a): code review found no bugs (the second clean code review in a row); its three surviving mutants are covered by `keycopy_lostreply_internal_test.go` (8b1d3bb)
 - [ ] Merged (held for the user's decision)
 
 ## Related
