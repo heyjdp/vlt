@@ -626,12 +626,20 @@ func (s *Store) changePassphrase(ctx context.Context, oldPass, newPass string) e
 		// means another copy may have committed just before this write,
 		// which then put the old key back, and its key copy's passphrase
 		// would undo this change.
-		if _, err := s.fs.Stat(keyCopyFile); err == nil {
-			return uncertainWriteError{err: errUpgradeUnderway}
+		if _, err := s.fs.Stat(keyCopyFile); !errors.Is(err, fs.ErrNotExist) {
+			return uncertainWriteError{err: ErrUpgradedMeanwhile}
 		}
 	}
 	return nil
 }
+
+// ErrUpgradedMeanwhile is a passphrase change, by a copy of vlt still on the
+// vault's X25519 key, that may have met another copy's upgrade to a
+// post-quantum key committed while it was made. It matches MaybeChanged
+// (see ChangeOf). If the upgrade committed, the current passphrase
+// unlocks the vault and puts the upgrade back, with that passphrase; if
+// not, the new passphrase unlocks it.
+var ErrUpgradedMeanwhile = errors.New("another copy of vlt may have upgraded the vault while the passphrase was being changed")
 
 // errRestorePending refuses a passphrase change, and a save that would use
 // a key vlt.age doesn't hold, while an upgrade's key is still to be written

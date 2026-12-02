@@ -249,3 +249,27 @@ func encryptToRecipient(r age.Recipient, plaintext []byte) ([]byte, error) {
 	}
 	return buf.Bytes(), nil
 }
+
+func TestUnwraps_ChecksTheHeaderOnly(t *testing.T) {
+	t.Parallel()
+
+	id := newID(t)
+	ciphertext, err := crypto.Encrypt(id, bytes.Repeat([]byte("x"), 200))
+	if err != nil {
+		t.Fatalf("Encrypt: %v", err)
+	}
+	if err := crypto.Unwraps(id, ciphertext); err != nil {
+		t.Errorf("Unwraps with its recipient = %v; want nil", err)
+	}
+	// Cut short after the header: Decrypt fails, Unwraps doesn't.
+	cut := ciphertext[:len(ciphertext)-100]
+	if _, err := crypto.Decrypt(id, cut); err == nil {
+		t.Fatal("setup: Decrypt read a file cut short")
+	}
+	if err := crypto.Unwraps(id, cut); err != nil {
+		t.Errorf("Unwraps on a file cut short after its header = %v; want nil", err)
+	}
+	if err := crypto.Unwraps(newID(t), ciphertext); err == nil {
+		t.Error("Unwraps with another key = nil; want an error")
+	}
+}

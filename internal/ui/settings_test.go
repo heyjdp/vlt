@@ -604,6 +604,10 @@ func TestPassphraseChangeFailure(t *testing.T) {
 			"Couldn't change the passphrase: cannot connect", "may or may not",
 		},
 		{
+			"an upgrade committed meanwhile", changeFailed(store.MaybeChanged, store.ErrUpgradedMeanwhile),
+			"Lock the vault and unlock it with your current passphrase, then change the passphrase again.", "try the new one",
+		},
+		{
 			"another error", changeFailed(store.Unchanged, errors.New("disk full")),
 			"Couldn't change the passphrase: disk full", "may or may not",
 		},

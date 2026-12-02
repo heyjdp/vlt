@@ -58,3 +58,17 @@ func encryptTo(r age.Recipient, plaintext []byte) ([]byte, error) {
 	}
 	return buf.Bytes(), nil
 }
+
+// Unwraps reports, as a nil error, whether id is a recipient of the age
+// file ciphertext: whether it unwraps the file key in its header. The body
+// is not read, so a file cut short or damaged after its header passes.
+func Unwraps(id *Identity, ciphertext []byte) error {
+	identity, err := id.identity()
+	if err != nil {
+		return fmt.Errorf("crypto.Unwraps: %w", err)
+	}
+	if _, err := age.Decrypt(bytes.NewReader(ciphertext), identity); err != nil {
+		return fmt.Errorf("crypto.Unwraps: %w", err)
+	}
+	return nil
+}

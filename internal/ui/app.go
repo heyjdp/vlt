@@ -435,7 +435,8 @@ func (a *App) unlocked(ctx context.Context, s *store.Store) {
 				"Some secrets can't be read with this passphrase, and the passphrase can't be changed for now.\n\n"+
 				"If an older copy changed the passphrase, quit older copies of vlt, then lock the vault and unlock it with the passphrase "+
 				"it had before that change: every secret will be readable again, and the vault goes back to that passphrase. "+
-				"If that is the passphrase you used, vlt.retired.age is missing: restore it from a backup.",
+				"If that is the passphrase you used, vlt.retired.age is missing, or a secret is on a key the upgrade didn't replace; "+
+				"vlt's log names the file.",
 			a.window)
 	}
 	if skipped := s.SkippedFiles(); len(skipped) > 0 {
