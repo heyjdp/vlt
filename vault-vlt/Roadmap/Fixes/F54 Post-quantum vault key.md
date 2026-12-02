@@ -106,11 +106,11 @@ The fourth version (commit 4e12aef), which the user chose over that advice alone
 
 A fourth round of code and tests reviews, of 4e12aef, confirmed four bugs, fixed in f545684:
 - `ChangePassphrase` in a Store still on the X25519 key overwrote another copy's `vlt.unconfirmed.age`, the only file holding a key that copy had just committed;
-- `ChangePassphrase` moved `vlt.unconfirmed.age` after replacing `vlt.age`, so a change cut short in between let the old passphrase open that file and undo the change;
+- the old passphrase could still open `vlt.unconfirmed.age` after a passphrase change (when the file couldn't be moved or removed, or after a crash between the two writes), and unlocking with it undid the change;
 - a Store unlocked with the passphrase from before an older copy's change, without `vlt.retired.age`, saved with the post-quantum key while `vlt.age` held the X25519 key, so copies holding that key couldn't read those saves;
-- a failed swap of `vlt.age` at the commit removed `vlt.unconfirmed.age`, losing the new key if the write had landed after all.
+- an upgrade whose time wasn't recorded in `vlt.json` (its marker write failed) was confirmed at the very next unlock.
 
-f545684 also times an upgrade whose time wasn't recorded from the unlock that finds it (it was confirmed at once), writes a lost `vlt.retired.age` again when an undone upgrade is put back, logs an unreadable `vlt.unconfirmed.age` instead of failing `Open`, and no longer assumes a passphrase change in the undone-upgrade message (`ErrUpgradeUndone` and the dialog). The reviews' tests, adapted, are in `unconfirmed_passphrase_internal_test.go`, `unconfirmed_races_internal_test.go`, `unconfirmed_internal_test.go` and, for the dialog, `internal/ui/undone_internal_test.go`. Known limits the review raised: `confirmAfter` is a heuristic between two computers' clocks, and an older copy's write landing inside `restoreUpgrade` is overwritten, as above.
+f545684 also keeps `vlt.unconfirmed.age` after a failed swap of `vlt.age` at the commit, in case the write landed (a plausible concern the review raised), writes a lost `vlt.retired.age` again when an undone upgrade is put back, logs an unreadable `vlt.unconfirmed.age` instead of failing `Open`, and no longer assumes a passphrase change in the undone-upgrade message (`ErrUpgradeUndone` and the dialog). The reviews' tests, adapted, are in `unconfirmed_passphrase_internal_test.go`, `unconfirmed_races_internal_test.go`, `unconfirmed_internal_test.go` and, for the dialog, `internal/ui/undone_internal_test.go`. Known limits the review raised: `confirmAfter` is a heuristic between two computers' clocks, and an older copy's write landing inside `restoreUpgrade` is overwritten, as above.
 
 ## Acceptance criteria
 - [x] New vaults: hybrid key, format 3, secrets with a single `mlkem768x25519` stanza (`TestCreate_MakesAPostQuantumFormat3Vault`, `TestEncrypt_UsesTheHybridPostQuantumRecipientOnly`)
