@@ -31,11 +31,10 @@ func (f afterStat) Stat(name string) (fs.FileInfo, error) {
 // unlocks, finds the X25519 key in vlt.age with B's key copy beside it,
 // takes it for an upgrade an older copy undid, and puts B's key in vlt.age
 // (removing B's claim as stale), and rewrites the secrets to it. B's check
-// before its commit sees its claim gone and abandons, removing
-// vlt.keycopy.age, which still holds exactly what B wrote: but vlt.age now
-// holds that key. The key copy, meant to be kept for good, is gone, and an
-// older copy's write already in flight then puts the old key back over the
-// only file holding the new key: every secret X rewrote is lost.
+// before its commit sees its claim gone and abandons; vlt.age now holds
+// B's key, so B must keep its key copy, or an older copy's write already
+// in flight would put the old key back over the only file holding the new
+// key, and every secret X rewrote would be lost.
 func TestUpgrade_AnAbandonedCommitKeepsTheKeyCopyAnotherCopyPutInVltAge(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

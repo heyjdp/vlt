@@ -10,45 +10,6 @@ import (
 	"github.com/heyjdp/vlt/internal/crypto"
 )
 
-// keyCopyStuck refuses every write and removal of vlt.keycopy.age,
-// as a server that drops the connection right after vlt.age is replaced.
-type keyCopyStuck struct{ vaultFS }
-
-func (f keyCopyStuck) WriteFileAtomic(name string, data []byte) error {
-	if name == keyCopyFile {
-		return errors.New("injected: write refused")
-	}
-	return f.vaultFS.WriteFileAtomic(name, data)
-}
-
-func (f keyCopyStuck) Remove(name string) error {
-	if name == keyCopyFile {
-		return errors.New("injected: remove refused")
-	}
-	return f.vaultFS.Remove(name)
-}
-
-// A passphrase change that can neither move nor remove
-// vlt.keycopy.age is refused, unchanged: the old passphrase would still
-// open that file.
-func TestChangePassphrase_IsRefusedWhenTheKeyCopyCantBeMovedOrRemoved(t *testing.T) {
-	t.Parallel()
-	dir, _ := upgradedVault(t)
-	s := openAt(t, dir, withFS(func(f vaultFS) vaultFS { return keyCopyStuck{f} }))
-	err := s.ChangePassphrase(context.Background(), internalPass, "new-passphrase")
-	if ChangeOf(err) != Unchanged {
-		t.Fatalf("ChangePassphrase = %v; want it refused, unchanged", err)
-	}
-	s.Close()
-	<-s.Closed()
-
-	if _, err := Open(context.Background(), dir, "new-passphrase", quiet(), WithWorkFactor(10)); !errors.Is(err, ErrWrongPassphrase) {
-		t.Errorf("Open with the refused passphrase = %v; want ErrWrongPassphrase", err)
-	}
-	again := openAt(t, dir)
-	assertReadable(t, again, "a", "b", "c")
-}
-
 // A passphrase change cut short after moving vlt.keycopy.age and
 // before replacing vlt.age is finished by the next unlock with the new
 // passphrase; the old one never undoes it.

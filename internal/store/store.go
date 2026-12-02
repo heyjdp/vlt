@@ -100,8 +100,9 @@ type Store struct {
 	// Store couldn't open (openKeyCopy): it saves nothing until the upgrade
 	// is put back.
 	oldKeyUnverified bool
-	// rekeepRetired records that vlt.retired.age is missing, and
-	// restoreUpgrade writes it again from the key in vlt.age.
+	// rekeepRetired records that vlt.retired.age is missing, damaged or
+	// left by an earlier attempt, and restoreUpgrade writes it again from
+	// the key in vlt.age.
 	rekeepRetired bool
 	log           *slog.Logger
 

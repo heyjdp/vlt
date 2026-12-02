@@ -38,12 +38,10 @@ func x25519Key(t *testing.T, passphrase string) []byte {
 // A format-2 vault is upgraded; then an older copy (finishing a format-1
 // migration across two unlocks, which the design allows) puts another
 // X25519 key in vlt.age, under the same passphrase. The unlock reports the
-// upgrade undone (holdKeyCopy: the retired key isn't vlt.age's) with no
-// blocking file, so the dialog says vlt.retired.age is missing and to
-// restore it from a backup: but the file is there, and restoring it
-// changes nothing. 36ce6a8 dropped the old text's "or a secret is on a key
-// the upgrade didn't replace" for this case.
-func TestUpgradeUndoneMessage_DoesntCallAPresentRetiredKeyMissing(t *testing.T) {
+// upgrade undone because vlt.age holds another key (UndoneOtherKey), and
+// the dialog says so, without telling the user to restore a
+// vlt.retired.age that is there.
+func TestUpgradeUndoneMessage_SaysVltAgeHoldsAnotherKeyWhenTheRetiredKeyIsPresent(t *testing.T) {
 	t.Parallel()
 	const pass = "review9-passphrase"
 	dir := t.TempDir()
@@ -81,7 +79,11 @@ func TestUpgradeUndoneMessage_DoesntCallAPresentRetiredKeyMissing(t *testing.T) 
 	if _, err := os.Stat(filepath.Join(dir, "vlt.retired.age")); err != nil {
 		t.Fatalf("setup: vlt.retired.age: %v", err)
 	}
-	if msg := upgradeUndoneMessage(why, blocked); strings.Contains(msg, "vlt.retired.age is missing") {
-		t.Errorf("message = %q; vlt.retired.age is present: vlt.age holds a key the upgrade didn't replace", msg)
+	if why != store.UndoneOtherKey {
+		t.Errorf("UpgradeUndoneReason = %d; want UndoneOtherKey", why)
+	}
+	msg := upgradeUndoneMessage(why, blocked)
+	if strings.Contains(msg, "restore it from a backup") || !strings.Contains(msg, "holds a key the upgrade didn't replace") {
+		t.Errorf("message = %q; want it to say vlt.age holds another key, not to restore vlt.retired.age", msg)
 	}
 }

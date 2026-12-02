@@ -27,13 +27,8 @@ func (f keyFileReplacedHook) WriteFileAtomic(name string, data []byte) error {
 // S, on the post-quantum key, changes the passphrase to passS. Just after
 // S replaces vlt.age, another copy C unlocks with passS and changes it to
 // passC (key copy, then vlt.age), and its ChangePassphrase returns nil.
-// S's new re-check then finds vlt.keycopy.age differing from what S wrote
-// and overwrites it with the key under passS, without checking that
-// vlt.age still holds S's write. passS, C's old passphrase, then opens the
-// key copy (openKeyCopy), and that unlock puts it back in vlt.age, undoing
-// C's change (invariant 3). Rewriting the key copy only when it still holds
-// the bytes S replaced (the key under S's old passphrase), and vlt.age
-// still holds S's write, would avoid it.
+// Nothing S does after its write may touch the key copy: passS, C's old
+// passphrase, would then open it and undo C's change.
 func TestChangePassphrase_ReCheckDoesntUndoAnotherCopysLaterChange(t *testing.T) {
 	t.Parallel()
 	dir, _ := upgradedVault(t)
