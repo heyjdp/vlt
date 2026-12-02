@@ -183,3 +183,54 @@ func TestCopyTo_RefusesADestinationHoldingOnlyAnotherVaultsMarker(t *testing.T) 
 		t.Errorf("CopyTo = %v; want ErrVaultExists, not ErrStaleCopy", err)
 	}
 }
+
+// keyCopyLandsButFails writes the key copy, then reports the write failed,
+// as a lost reply does, and runs then.
+type keyCopyLandsButFails struct {
+	vaultFS
+	then func(vaultFS)
+}
+
+func (f keyCopyLandsButFails) WriteFileExclusive(name string, data []byte) error {
+	if name != keyCopyFile {
+		return f.vaultFS.WriteFileExclusive(name, data)
+	}
+	if err := f.vaultFS.WriteFileExclusive(name, data); err != nil {
+		return err
+	}
+	f.then(f.vaultFS)
+	return uncertainWriteError{err: errors.New("injected: connection lost")}
+}
+
+// A key copy whose write landed though it reported an error is this
+// upgrade's all the same: abandoned after another copy changed vlt.age, the
+// upgrade removes it, so the passphrase vlt.age no longer takes opens
+// nothing.
+func TestUpgrade_AnAbandonedCommitRemovesAKeyCopyWhoseWriteReportedAnError(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeFormat2(t, dir, "a")
+	oldKey := legacyKeyOf(t, dir)
+	changed, err := crypto.WrapIdentity("their-passphrase", oldKey, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ran atomic.Bool
+	s := openAt(t, dir, withFS(func(f vaultFS) vaultFS {
+		return keyCopyLandsButFails{vaultFS: f, then: func(f vaultFS) {
+			if err := f.WriteFileAtomic(keyFile, changed); err != nil {
+				t.Error(err)
+			}
+			ran.Store(true)
+		}}
+	}))
+	if !ran.Load() {
+		t.Fatal("setup: the key copy was never written")
+	}
+	if s.id.PostQuantum() {
+		t.Fatal("setup: the upgrade committed")
+	}
+	if exists(t, filepath.Join(dir, keyCopyFile)) {
+		t.Errorf("%s, under the passphrase vlt.age no longer takes, was left", keyCopyFile)
+	}
+}

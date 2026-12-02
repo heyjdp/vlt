@@ -256,7 +256,7 @@ func (s *Store) upgradeKey(ctx context.Context, passphrase string) error {
 	case s.pqKey != nil:
 		// A key copy this Store can't put back yet: no new upgrade over it.
 		return nil
-	case s.damagedKeyCopy != nil && !s.migrated:
+	case s.damagedKeyCopy != nil:
 		if !s.unchanged(keyCopyFile, s.damagedKeyCopy) {
 			return nil
 		}
@@ -329,10 +329,12 @@ func (s *Store) commitNewKey(passphrase string) bool {
 	// this key and the copy, under the passphrase vlt.age no longer takes,
 	// would let that passphrase undo the change; it goes. If this key then
 	// turns up in vlt.age after all, the copy is put back.
-	keptCopy, sentKey := false, false
+	sentKey := false
 	abandon := func(why string, err error) bool {
 		newKey.Zero()
-		if keptCopy && !sentKey && !s.unchanged(keyFile, s.wrappedKey) && !s.unchanged(keyFile, wrapped) && s.unchanged(keyCopyFile, wrapped) {
+		// Only this upgrade can have written exactly wrapped (a fresh key
+		// under a fresh salt), even if its write reported an error.
+		if !sentKey && !s.unchanged(keyFile, s.wrappedKey) && !s.unchanged(keyFile, wrapped) && s.unchanged(keyCopyFile, wrapped) {
 			if err := s.fs.Remove(keyCopyFile); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				s.log.Warn("cannot remove "+keyCopyFile, "err", err)
 			}
@@ -357,7 +359,6 @@ func (s *Store) commitNewKey(passphrase string) bool {
 	if err := s.fs.WriteFileExclusive(keyCopyFile, wrapped); err != nil {
 		return abandon("cannot keep a copy of the new key", err)
 	}
-	keptCopy = true
 	retired, err := crypto.WrapIdentityToKey(newKey, s.id)
 	if err == nil {
 		err = s.fs.WriteFileAtomic(retiredFile, retired)

@@ -80,7 +80,7 @@ func TestChangeThatReturnedNilIsntUndoneByAnAbandonedUpgradesKeyCopy(t *testing.
 	const newPass = "b-new-passphrase"
 	dir, changeErr := changeDuringAbandonedUpgrade(t, newPass)
 	if changeErr != nil {
-		t.Skipf("B's change didn't return nil (%v): not this interleaving", changeErr)
+		t.Fatalf("B's change didn't return nil (%v): not this interleaving", changeErr)
 	}
 
 	if s, err := Open(context.Background(), dir, internalPass, quiet(), WithWorkFactor(10)); !errors.Is(err, ErrWrongPassphrase) {
@@ -100,15 +100,18 @@ func TestNewPassphraseAfterAbandonedUpgradeIsntStuck(t *testing.T) {
 	const newPass = "b-new-passphrase"
 	dir, changeErr := changeDuringAbandonedUpgrade(t, newPass)
 	if changeErr != nil {
-		t.Skipf("B's change didn't return nil (%v): not this interleaving", changeErr)
+		t.Fatalf("B's change didn't return nil (%v): not this interleaving", changeErr)
 	}
 
-	for range 2 { // a second unlock: still stuck
+	for range 2 { // and at the next unlock too
 		s, err := Open(context.Background(), dir, newPass, quiet(), WithWorkFactor(10))
 		if err != nil {
 			t.Fatalf("Open with the new passphrase: %v", err)
 		}
 		assertReadable(t, s, "a", "b")
+		if !s.id.PostQuantum() {
+			t.Error("the vault wasn't upgraded")
+		}
 		if s.UpgradeUndone() {
 			t.Errorf("UpgradeUndone with reason %v, though no upgrade committed and every secret is readable", s.UpgradeUndoneReason())
 		}
