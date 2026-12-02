@@ -109,7 +109,7 @@ func TestOpen_AnX25519VaultWithAnUnreadableKeyCopyUnlocksAndLeavesBothFiles(t *t
 	}
 	keyBefore := fileBytes(t, filepath.Join(dir, keyFile))
 
-	s := openAt(t, dir, withFS(func(f vaultFS) vaultFS { return UnreadableKeyCopy{f} }))
+	s := openAt(t, dir, withFS(func(f vaultFS) vaultFS { return unreadableKeyCopy{f} }))
 	if s.UpgradeUndone() {
 		t.Error("a key copy that couldn't be read is reported as an undone upgrade")
 	}

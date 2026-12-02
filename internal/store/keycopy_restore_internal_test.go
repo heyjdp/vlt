@@ -130,17 +130,17 @@ func TestUpgrade_AnAbandonedCommitKeepsTheKeyCopyWhenAnotherCopyPutsItInVltAgeAf
 	}
 }
 
-// r7StatFailsAfterUpgrade lets an upgrade by another copy of vlt commit at
+// statFailsAfterUpgrade lets an upgrade by another copy of vlt commit at
 // the first stat of vlt.keycopy.age (moveKeyCopy's), and fails every later
 // stat of it as a lost connection does.
-type r7StatFailsAfterUpgrade struct {
+type statFailsAfterUpgrade struct {
 	vaultFS
 	armed *atomic.Bool
 	stats *atomic.Int32
 	then  func()
 }
 
-func (f r7StatFailsAfterUpgrade) Stat(name string) (fs.FileInfo, error) {
+func (f statFailsAfterUpgrade) Stat(name string) (fs.FileInfo, error) {
 	if name != keyCopyFile || !f.armed.Load() {
 		return f.vaultFS.Stat(name)
 	}
@@ -167,7 +167,7 @@ func TestChangePassphrase_OnTheOldKeyIsUncertainWhenTheKeyCopyCantBeStated(t *te
 	var armed atomic.Bool
 	var stats atomic.Int32
 	a := openAt(t, dir, withFS(func(f vaultFS) vaultFS {
-		return r7StatFailsAfterUpgrade{vaultFS: f, armed: &armed, stats: &stats, then: func() {
+		return statFailsAfterUpgrade{vaultFS: f, armed: &armed, stats: &stats, then: func() {
 			if err := os.Remove(filepath.Join(dir, lockFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				t.Error(err)
 			}

@@ -10,15 +10,15 @@ import (
 	"testing"
 )
 
-// r6AfterStat runs then once name has been stat'ed, as another copy of vlt
+// afterStat runs then once name has been stat'ed, as another copy of vlt
 // acting at that moment would.
-type r6AfterStat struct {
+type afterStat struct {
 	vaultFS
 	name string
 	then func(vaultFS)
 }
 
-func (f r6AfterStat) Stat(name string) (fs.FileInfo, error) {
+func (f afterStat) Stat(name string) (fs.FileInfo, error) {
 	info, err := f.vaultFS.Stat(name)
 	if name == f.name {
 		f.then(f.vaultFS)
@@ -131,7 +131,7 @@ func TestChangePassphrase_OnTheOldKeyNeverReturnsNilOverAnUpgradeCommittedMeanwh
 
 	var armed atomic.Bool
 	a := openAt(t, dir, withFS(func(f vaultFS) vaultFS {
-		return r6AfterStat{vaultFS: f, name: keyCopyFile, then: func(vaultFS) {
+		return afterStat{vaultFS: f, name: keyCopyFile, then: func(vaultFS) {
 			if !armed.CompareAndSwap(true, false) {
 				return
 			}
@@ -161,9 +161,13 @@ func TestChangePassphrase_OnTheOldKeyNeverReturnsNilOverAnUpgradeCommittedMeanwh
 	err := a.ChangePassphrase(context.Background(), internalPass, newPass)
 	a.Close()
 	<-a.Closed()
-	if ChangeOf(err) != Changed {
+	if armed.Load() {
+		t.Fatal("the other copy's upgrade never ran")
+	}
+	if ChangeOf(err) == MaybeChanged && errors.Is(err, ErrUpgradedMeanwhile) {
 		return // reported, as it should be
 	}
+	t.Errorf("ChangePassphrase = %v; want ErrUpgradedMeanwhile, maybe changed", err)
 	if opened, undone := opensWith(t, dir, newPass); !opened || undone {
 		t.Errorf("ChangePassphrase returned nil, but the new passphrase: opened %v, reported the upgrade undone %v", opened, undone)
 	}

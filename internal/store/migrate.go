@@ -506,7 +506,7 @@ func (s *Store) restoreUpgrade(ctx context.Context) (bool, error) {
 	if s.pqKey != nil {
 		s.id, s.retired, s.pqKey = s.pqKey, s.id, nil
 	}
-	s.wrappedKey, s.restoreKey = s.restoreKey, nil
+	s.wrappedKey, s.restoreKey, s.oldKeyUnverified = s.restoreKey, nil, false
 	s.rewritePending = s.retired != nil
 	s.log.Warn("an older copy of vlt had put the vault's previous key back after its upgrade; the post-quantum key is back", "location", s.loc.String())
 	if err := s.writeFormatMarker(); err != nil {

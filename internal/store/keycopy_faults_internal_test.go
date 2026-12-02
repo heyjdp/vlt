@@ -11,30 +11,30 @@ import (
 	"github.com/heyjdp/vlt/internal/crypto"
 )
 
-// LostReply writes name, then fails as if the server's reply to the
+// lostReply writes name, then fails as if the server's reply to the
 // rename was lost: the file holds the new contents, and the error says the
 // write is uncertain.
-type LostReply struct {
+type lostReply struct {
 	vaultFS
 	name string
 }
 
-func (f LostReply) WriteFileAtomic(name string, data []byte) error {
+func (f lostReply) WriteFileAtomic(name string, data []byte) error {
 	if err := f.vaultFS.WriteFileAtomic(name, data); err != nil || name != f.name {
 		return err
 	}
 	return mayHaveWritten(errors.New("injected: reply lost after writing " + name))
 }
 
-// Refuses refuses every atomic write of name, after the first allow.
-type Refuses struct {
+// refuses refuses every atomic write of name, after the first allow.
+type refuses struct {
 	vaultFS
 	name   string
 	allow  int
 	writes *int
 }
 
-func (f Refuses) WriteFileAtomic(name string, data []byte) error {
+func (f refuses) WriteFileAtomic(name string, data []byte) error {
 	if name == f.name {
 		*f.writes++
 		if *f.writes > f.allow {
@@ -44,11 +44,11 @@ func (f Refuses) WriteFileAtomic(name string, data []byte) error {
 	return f.vaultFS.WriteFileAtomic(name, data)
 }
 
-// UnreadableKeyCopy fails every read of vlt.keycopy.age with an
+// unreadableKeyCopy fails every read of vlt.keycopy.age with an
 // error other than fs.ErrNotExist.
-type UnreadableKeyCopy struct{ vaultFS }
+type unreadableKeyCopy struct{ vaultFS }
 
-func (f UnreadableKeyCopy) ReadFile(name string) ([]byte, error) {
+func (f unreadableKeyCopy) ReadFile(name string) ([]byte, error) {
 	if name == keyCopyFile {
 		return nil, errors.New("injected: permission denied")
 	}
@@ -61,7 +61,7 @@ func (f UnreadableKeyCopy) ReadFile(name string) ([]byte, error) {
 func TestChangePassphrase_AnUncertainKeySwapNeverLetsTheOldPassphraseUndoIt(t *testing.T) {
 	t.Parallel()
 	dir, _ := upgradedVault(t)
-	s := openAt(t, dir, withFS(func(f vaultFS) vaultFS { return LostReply{vaultFS: f, name: keyFile} }))
+	s := openAt(t, dir, withFS(func(f vaultFS) vaultFS { return lostReply{vaultFS: f, name: keyFile} }))
 	err := s.ChangePassphrase(context.Background(), internalPass, "new-passphrase")
 	if ChangeOf(err) != MaybeChanged {
 		t.Fatalf("ChangePassphrase = %v; want it reported maybe changed", err)
@@ -87,7 +87,7 @@ func TestChangePassphrase_AnUncertainMoveOfTheKeyCopyKeepsIt(t *testing.T) {
 	t.Parallel()
 	dir, _ := upgradedVault(t)
 	keyBefore := fileBytes(t, filepath.Join(dir, keyFile))
-	s := openAt(t, dir, withFS(func(f vaultFS) vaultFS { return LostReply{vaultFS: f, name: keyCopyFile} }))
+	s := openAt(t, dir, withFS(func(f vaultFS) vaultFS { return lostReply{vaultFS: f, name: keyCopyFile} }))
 	err := s.ChangePassphrase(context.Background(), internalPass, "new-passphrase")
 	if ChangeOf(err) != MaybeChanged {
 		t.Fatalf("ChangePassphrase = %v; want it reported maybe changed", err)
@@ -111,7 +111,7 @@ func TestChangePassphrase_AKeyCopyThatCantBePutBackMakesTheChangeUncertain(t *te
 	dir, _ := upgradedVault(t)
 	writes := 0
 	s := openAt(t, dir, withFS(func(f vaultFS) vaultFS {
-		return keySwapFails{Refuses{vaultFS: f, name: keyCopyFile, allow: 1, writes: &writes}}
+		return keySwapFails{refuses{vaultFS: f, name: keyCopyFile, allow: 1, writes: &writes}}
 	}))
 	err := s.ChangePassphrase(context.Background(), internalPass, "new-passphrase")
 	if ChangeOf(err) != MaybeChanged {
@@ -160,7 +160,7 @@ func TestOpen_DoesntPutBackAnUpgradeWhoseLostRetiredKeyCantBeWrittenAgain(t *tes
 
 	writes := 0
 	s := openAt(t, dir, withFS(func(f vaultFS) vaultFS {
-		return Refuses{vaultFS: f, name: retiredFile, writes: &writes}
+		return refuses{vaultFS: f, name: retiredFile, writes: &writes}
 	}))
 	assertReadable(t, s, "a", "b", "c", "d")
 	if !bytes.Equal(keyBefore, fileBytes(t, filepath.Join(dir, keyFile))) {

@@ -507,6 +507,9 @@ func TestGet_SaysTheUpgradeWasUndoneForASecretOnTheOldKeyItCantRead(t *testing.T
 	}
 }
 
+// Unlocked with the passphrase from before an older copy's change, while
+// the copy holding the lock keeps the upgrade from being put back, the
+// Store can't tell which key vlt.age holds, so it saves nothing.
 func TestOpen_WithTheEarlierPassphraseSavesNothingUntilTheUpgradeIsBack(t *testing.T) {
 	t.Parallel()
 	dir, oldKey := upgradedVault(t)
@@ -521,6 +524,9 @@ func TestOpen_WithTheEarlierPassphraseSavesNothingUntilTheUpgradeIsBack(t *testi
 	}
 }
 
+// Another copy abandoning its upgrade may remove the key copy between this
+// Store reading it and putting the upgrade back; the key copy is written
+// again beside the restored vlt.age.
 func TestOpen_PuttingAnUpgradeBackKeepsAKeyCopyRemovedMeanwhile(t *testing.T) {
 	t.Parallel()
 	dir, oldKey := upgradedVault(t)
@@ -528,13 +534,17 @@ func TestOpen_PuttingAnUpgradeBackKeepsAKeyCopyRemovedMeanwhile(t *testing.T) {
 
 	// After this Store read the key copy, another copy abandoning its own
 	// upgrade removes it.
+	var removed atomic.Bool
 	s := openAt(t, dir, withFS(func(f vaultFS) vaultFS {
 		return afterRead{vaultFS: f, name: retiredFile, then: func(f vaultFS) {
-			if err := f.Remove(keyCopyFile); err != nil {
-				t.Error(err)
+			if err := f.Remove(keyCopyFile); err == nil {
+				removed.Store(true)
 			}
 		}}
 	}))
+	if !removed.Load() {
+		t.Fatal("the key copy was never removed; the scenario needs it to be")
+	}
 	assertReadable(t, s, "a", "b", "c")
 	if !bytes.Equal(fileBytes(t, filepath.Join(dir, keyCopyFile)), fileBytes(t, filepath.Join(dir, keyFile))) {
 		t.Errorf("the upgrade was put back without a key copy beside it")
