@@ -432,9 +432,10 @@ func (a *App) unlocked(ctx context.Context, s *store.Store) {
 	if s.UpgradeUndone() {
 		dialog.ShowInformation("Some secrets can't be read",
 			"An older copy of vlt undid this vault's upgrade to a post-quantum key. "+
-				"Secrets saved since the upgrade can't be read with this passphrase, and the passphrase can't be changed for now.\n\n"+
+				"Some secrets can't be read with this passphrase, and the passphrase can't be changed for now.\n\n"+
 				"If an older copy changed the passphrase, quit older copies of vlt, then lock the vault and unlock it with the passphrase "+
-				"it had before that change: every secret will be readable again, and the vault goes back to that passphrase.",
+				"it had before that change: every secret will be readable again, and the vault goes back to that passphrase. "+
+				"If that is the passphrase you used, vlt.retired.age is missing: restore it from a backup.",
 			a.window)
 	}
 	if skipped := s.SkippedFiles(); len(skipped) > 0 {

@@ -12,7 +12,7 @@ import (
 
 // undoneVault writes, in a new folder, a vault whose upgrade an older copy
 // of vlt undid while changing the passphrase: vlt.age holds an X25519 key
-// under testPassphrase (format 2), and vlt.unconfirmed.age holds the
+// under testPassphrase (format 2), and vlt.keycopy.age holds the
 // upgrade's post-quantum key under the passphrase from before.
 func undoneVault(t *testing.T) string {
 	t.Helper()
@@ -43,9 +43,9 @@ func undoneVault(t *testing.T) string {
 		t.Fatal(err)
 	}
 	files := map[string][]byte{
-		"vlt.age":             wrappedOld,
-		"vlt.json":            []byte(`{"format":2}` + "\n"),
-		"vlt.unconfirmed.age": wrappedNew,
+		"vlt.age":         wrappedOld,
+		"vlt.json":        []byte(`{"format":2}` + "\n"),
+		"vlt.keycopy.age": wrappedNew,
 	}
 	for name, data := range files {
 		if err := os.WriteFile(filepath.Join(dir, name), data, 0o600); err != nil {

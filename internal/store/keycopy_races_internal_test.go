@@ -10,31 +10,31 @@ import (
 	"github.com/heyjdp/vlt/internal/crypto"
 )
 
-// unconfirmedStuck refuses every write and removal of vlt.unconfirmed.age,
+// keyCopyStuck refuses every write and removal of vlt.keycopy.age,
 // as a server that drops the connection right after vlt.age is replaced.
-type unconfirmedStuck struct{ vaultFS }
+type keyCopyStuck struct{ vaultFS }
 
-func (f unconfirmedStuck) WriteFileAtomic(name string, data []byte) error {
-	if name == unconfirmedFile {
+func (f keyCopyStuck) WriteFileAtomic(name string, data []byte) error {
+	if name == keyCopyFile {
 		return errors.New("injected: write refused")
 	}
 	return f.vaultFS.WriteFileAtomic(name, data)
 }
 
-func (f unconfirmedStuck) Remove(name string) error {
-	if name == unconfirmedFile {
+func (f keyCopyStuck) Remove(name string) error {
+	if name == keyCopyFile {
 		return errors.New("injected: remove refused")
 	}
 	return f.vaultFS.Remove(name)
 }
 
 // A passphrase change that can neither move nor remove
-// vlt.unconfirmed.age is refused, unchanged: the old passphrase would still
+// vlt.keycopy.age is refused, unchanged: the old passphrase would still
 // open that file.
-func TestChangePassphrase_IsRefusedWhenTheUnconfirmedKeyCantBeMovedOrRemoved(t *testing.T) {
+func TestChangePassphrase_IsRefusedWhenTheKeyCopyCantBeMovedOrRemoved(t *testing.T) {
 	t.Parallel()
 	dir, _ := upgradedVault(t)
-	s := openAt(t, dir, withFS(func(f vaultFS) vaultFS { return unconfirmedStuck{f} }))
+	s := openAt(t, dir, withFS(func(f vaultFS) vaultFS { return keyCopyStuck{f} }))
 	err := s.ChangePassphrase(context.Background(), internalPass, "new-passphrase")
 	if ChangeOf(err) != Unchanged {
 		t.Fatalf("ChangePassphrase = %v; want it refused, unchanged", err)
@@ -49,13 +49,13 @@ func TestChangePassphrase_IsRefusedWhenTheUnconfirmedKeyCantBeMovedOrRemoved(t *
 	assertReadable(t, again, "a", "b", "c")
 }
 
-// A passphrase change cut short after moving vlt.unconfirmed.age and
+// A passphrase change cut short after moving vlt.keycopy.age and
 // before replacing vlt.age is finished by the next unlock with the new
 // passphrase; the old one never undoes it.
 func TestOpen_FinishesAPassphraseChangeCutShortBetweenItsTwoFiles(t *testing.T) {
 	t.Parallel()
 	dir, _ := upgradedVault(t)
-	key, err := crypto.UnwrapIdentity(internalPass, fileBytes(t, filepath.Join(dir, unconfirmedFile)))
+	key, err := crypto.UnwrapIdentity(internalPass, fileBytes(t, filepath.Join(dir, keyCopyFile)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func TestOpen_FinishesAPassphraseChangeCutShortBetweenItsTwoFiles(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, unconfirmedFile), moved, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, keyCopyFile), moved, 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -99,8 +99,8 @@ func TestOpen_RefusesSavesItCouldntMakeReadableToTheKeyInVltAge(t *testing.T) {
 	s := openAt(t, dir)
 	assertReadable(t, s, "a", "b", "c")
 	err := s.Create(context.Background(), &Secret{Version: 1, Type: TypePassword, Name: "d", Group: "work", Value: "pw-d"})
-	if !errors.Is(err, errRestorePending) {
-		t.Errorf("Create = %v; want errRestorePending", err)
+	if !errors.Is(err, ErrUpgradeUndone) {
+		t.Errorf("Create = %v; want ErrUpgradeUndone", err)
 	}
 	if exists(t, filepath.Join(dir, "work", "d.age")) {
 		t.Error("a secret was saved with a key vlt.age doesn't hold")
@@ -129,9 +129,9 @@ func (f commitDuringChange) ReadFile(name string) ([]byte, error) {
 
 // A copy of this version still on the X25519 key (no lock) changing the
 // passphrase while another copy commits the upgrade must leave
-// vlt.unconfirmed.age alone: it is then the only file holding the
+// vlt.keycopy.age alone: it is then the only file holding the
 // post-quantum key, which secrets were already saved with.
-func TestChangePassphrase_OnTheOldKeyLeavesAnotherCopysUnconfirmedKeyAlone(t *testing.T) {
+func TestChangePassphrase_OnTheOldKeyLeavesAnotherCopysKeyCopyAlone(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	writeFormat2(t, dir, "a")
@@ -154,7 +154,7 @@ func TestChangePassphrase_OnTheOldKeyLeavesAnotherCopysUnconfirmedKeyAlone(t *te
 	reads := 0
 	s := openAt(t, dir, withFS(func(f vaultFS) vaultFS {
 		return commitDuringChange{vaultFS: f, reads: &reads, commit: func() {
-			for name, data := range map[string][]byte{retiredFile: retired, unconfirmedFile: wrapped, keyFile: wrapped} {
+			for name, data := range map[string][]byte{retiredFile: retired, keyCopyFile: wrapped, keyFile: wrapped} {
 				if err := os.WriteFile(filepath.Join(dir, name), data, 0o600); err != nil {
 					t.Error(err)
 				}
@@ -172,7 +172,7 @@ func TestChangePassphrase_OnTheOldKeyLeavesAnotherCopysUnconfirmedKeyAlone(t *te
 
 	want := mustPublicKey(t, newKey)
 	found := false
-	for _, name := range []string{keyFile, unconfirmedFile} {
+	for _, name := range []string{keyFile, keyCopyFile} {
 		for _, pass := range []string{internalPass, "new-passphrase"} {
 			if id, err := crypto.UnwrapIdentity(pass, fileBytes(t, filepath.Join(dir, name))); err == nil {
 				if mustPublicKey(t, id) == want {
@@ -183,7 +183,7 @@ func TestChangePassphrase_OnTheOldKeyLeavesAnotherCopysUnconfirmedKeyAlone(t *te
 		}
 	}
 	if !found {
-		t.Error("the committed post-quantum key is in neither vlt.age nor vlt.unconfirmed.age: secret c is lost")
+		t.Error("the committed post-quantum key is in neither vlt.age nor vlt.keycopy.age: secret c is lost")
 	}
 }
 
@@ -197,10 +197,9 @@ func (f formatWriteFails) WriteFileAtomic(name string, data []byte) error {
 	return f.vaultFS.WriteFileAtomic(name, data)
 }
 
-// An upgrade whose vlt.json write fails records no commit time; the next
-// unlock records one rather than confirming at once, so a late write by an
-// older copy is still recovered.
-func TestOpen_AnUpgradeWhoseTimeWasntRecordedStillWaitsBeforeConfirming(t *testing.T) {
+// An upgrade whose vlt.json write fails still recovers from an older
+// copy's late write.
+func TestOpen_AnUpgradeWhoseMarkerWriteFailedStillRecoversALateWrite(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	writeFormat2(t, dir, "a")
@@ -215,11 +214,11 @@ func TestOpen_AnUpgradeWhoseTimeWasntRecordedStillWaitsBeforeConfirming(t *testi
 	s.Close()
 	<-s.Closed()
 
-	again := openAt(t, dir) // seconds later, not an hour
+	again := openAt(t, dir)
 	again.Close()
 	<-again.Closed()
-	if !exists(t, filepath.Join(dir, unconfirmedFile)) {
-		t.Errorf("an unlock straight after the upgrade removed %s", unconfirmedFile)
+	if !exists(t, filepath.Join(dir, keyCopyFile)) {
+		t.Errorf("an unlock after the upgrade removed %s", keyCopyFile)
 	}
 
 	// The older copy's write lands now.
