@@ -9,8 +9,20 @@ The folder that holds a person's encrypted secrets and their vault key, on this 
 _Avoid_: database, store (in user-facing text), repository
 
 **Vault key**:
-The random key every secret is encrypted to; it is itself encrypted to the passphrase.
+The random key every secret is encrypted to; it is itself encrypted to the passphrase. It is post-quantum: a copy of the vault taken today is meant to stay unreadable to a future quantum computer. Format-2 vaults (vlt 0.1 to 0.3) have an X25519 one, which is not, until their format upgrade. After the upgrade the old key is kept, protected by the new one, so that secrets still encrypted to it stay readable.
 _Avoid_: identity, master key
+
+**Format upgrade**:
+Rewriting an older vault, once, when it is unlocked, into the current format. A format-1 vault (secrets encrypted directly to the passphrase) is migrated: it gets a vault key, and a migration that fails stops the unlock. A format-2 vault is upgraded: it gets a post-quantum vault key, which replaces the old one before any secret is rewritten, so an upgrade that stops or fails leaves every secret readable and is made again at a later unlock. The upgrade waits while the vault is open elsewhere, when its lock can't be taken, and after a format-1 migration (until the next unlock). A copy of its new key is kept for good, as the key copy.
+_Avoid_: conversion, update (that is a new version of vlt)
+
+**Retired key**:
+The vault key a format-2 vault had before its format upgrade, kept, encrypted to the new vault key, so that secrets still encrypted to it stay readable.
+_Avoid_: kept key, previous key
+
+**Key copy**:
+A second copy of the vault key, protected by the passphrase, that a vault upgraded from format 2 keeps for good. Older versions of vlt never write it, so if one of them puts the retired key back, vlt can put the vault key back; if that older copy also changed the passphrase, the passphrase from before the change opens the key copy and gets everything back.
+_Avoid_: unconfirmed key, backup key, spare key
 
 **Passphrase**:
 What the person chooses when creating a vault and types to unlock it; vlt never stores or keeps it.

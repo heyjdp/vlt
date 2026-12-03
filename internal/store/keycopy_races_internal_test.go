@@ -1,0 +1,154 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/heyjdp/vlt/internal/crypto"
+)
+
+// A passphrase change cut short after moving vlt.keycopy.age and
+// before replacing vlt.age is finished by the next unlock with the new
+// passphrase; the old one never undoes it.
+func TestOpen_FinishesAPassphraseChangeCutShortBetweenItsTwoFiles(t *testing.T) {
+	t.Parallel()
+	dir, _ := upgradedVault(t)
+	key, err := crypto.UnwrapIdentity(internalPass, fileBytes(t, filepath.Join(dir, keyCopyFile)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer key.Zero()
+	moved, err := crypto.WrapIdentity("new-passphrase", key, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, keyCopyFile), moved, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := Open(context.Background(), dir, "new-passphrase", quiet(), WithWorkFactor(10))
+	if err != nil {
+		t.Fatalf("the new passphrase must open the vault: %v", err)
+	}
+	assertReadable(t, s, "a", "b", "c")
+	s.Close()
+	<-s.Closed()
+	if _, err := crypto.UnwrapIdentity("new-passphrase", fileBytes(t, filepath.Join(dir, keyFile))); err != nil {
+		t.Errorf("vlt.age doesn't take the new passphrase: %v", err)
+	}
+	if _, err := Open(context.Background(), dir, internalPass, quiet(), WithWorkFactor(10)); !errors.Is(err, ErrWrongPassphrase) {
+		t.Errorf("Open with the old passphrase = %v; want ErrWrongPassphrase", err)
+	}
+}
+
+// Unlocked with the passphrase from before an older copy's change, without
+// vlt.retired.age and while another copy holds the lock, the Store doesn't
+// have the X25519 key vlt.age holds: it reads, but refuses to save what the
+// copy holding the lock couldn't read.
+func TestOpen_RefusesSavesItCouldntMakeReadableToTheKeyInVltAge(t *testing.T) {
+	t.Parallel()
+	dir, oldKey := upgradedVault(t)
+	revert(t, dir, oldKey, "their-passphrase", false)
+	if err := os.Remove(filepath.Join(dir, retiredFile)); err != nil {
+		t.Fatal(err)
+	}
+	plantLockAt(t, dir, &LockInfo{Host: "laptop.local", PID: 4242, Token: "theirs"})
+
+	s := openAt(t, dir)
+	assertReadable(t, s, "a", "b", "c")
+	err := s.Create(context.Background(), &Secret{Version: 1, Type: TypePassword, Name: "d", Group: "work", Value: "pw-d"})
+	if !errors.Is(err, ErrUpgradeUndone) {
+		t.Errorf("Create = %v; want ErrUpgradeUndone", err)
+	}
+	if exists(t, filepath.Join(dir, "work", "d.age")) {
+		t.Error("a secret was saved with a key vlt.age doesn't hold")
+	}
+}
+
+// commitDuringChange simulates another copy of this version committing an
+// upgrade right after ChangePassphrase's last check of vlt.age, then saving
+// a secret with the new key.
+type commitDuringChange struct {
+	vaultFS
+	reads  *int
+	commit func()
+}
+
+func (f commitDuringChange) ReadFile(name string) ([]byte, error) {
+	data, err := f.vaultFS.ReadFile(name)
+	if name == keyFile {
+		*f.reads++
+		if *f.reads == 3 { // 1: Open; 2: ChangePassphrase's read; 3: its unchanged check
+			f.commit()
+		}
+	}
+	return data, err
+}
+
+// A copy of this version still on the X25519 key (no lock) changing the
+// passphrase while another copy commits the upgrade must leave
+// vlt.keycopy.age alone: it is then the only file holding the
+// post-quantum key, which secrets were already saved with.
+func TestChangePassphrase_OnTheOldKeyLeavesAnotherCopysKeyCopyAlone(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeFormat2(t, dir, "a")
+	oldKey := legacyKeyOf(t, dir)
+	plantLockAt(t, dir, &LockInfo{Host: "laptop.local", PID: 4242, Token: "theirs"})
+
+	newKey, err := crypto.GenerateIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer newKey.Zero()
+	wrapped, err := crypto.WrapIdentity(internalPass, newKey, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	retired, err := crypto.WrapIdentityToKey(newKey, oldKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reads := 0
+	s := openAt(t, dir, withFS(func(f vaultFS) vaultFS {
+		return commitDuringChange{vaultFS: f, reads: &reads, commit: func() {
+			for name, data := range map[string][]byte{retiredFile: retired, keyCopyFile: wrapped, keyFile: wrapped} {
+				if err := os.WriteFile(filepath.Join(dir, name), data, 0o600); err != nil {
+					t.Error(err)
+				}
+			}
+			writeSecretsTo(t, dir, newKey, "c") // the upgrading copy saves with the new key
+		}}
+	}))
+	if s.id.PostQuantum() {
+		t.Fatal("setup: this Store should be on the X25519 key")
+	}
+	err = s.ChangePassphrase(context.Background(), internalPass, "new-passphrase")
+	if reads < 3 {
+		t.Fatalf("the other copy's commit never ran (vlt.age read %d times)", reads)
+	}
+	if ChangeOf(err) != Unchanged || !errors.Is(err, errUpgradeUnderway) {
+		t.Errorf("ChangePassphrase = %v; want errUpgradeUnderway, unchanged", err)
+	}
+	s.Close()
+	<-s.Closed()
+
+	want := mustPublicKey(t, newKey)
+	found := false
+	for _, name := range []string{keyFile, keyCopyFile} {
+		for _, pass := range []string{internalPass, "new-passphrase"} {
+			if id, err := crypto.UnwrapIdentity(pass, fileBytes(t, filepath.Join(dir, name))); err == nil {
+				if mustPublicKey(t, id) == want {
+					found = true
+				}
+				id.Zero()
+			}
+		}
+	}
+	if !found {
+		t.Error("the committed post-quantum key is in neither vlt.age nor vlt.keycopy.age: secret c is lost")
+	}
+}

@@ -23,31 +23,117 @@ func newID(t *testing.T) *crypto.Identity {
 	return id
 }
 
-func TestGenerateIdentity_ReturnsUsableKey(t *testing.T) {
+func TestGenerateIdentity_ReturnsAPostQuantumKey(t *testing.T) {
 	t.Parallel()
 
 	id := newID(t)
-	r, err := id.Recipient()
+	pub, err := id.PublicKey()
 	if err != nil {
-		t.Fatalf("Recipient: %v", err)
+		t.Fatalf("PublicKey: %v", err)
 	}
-	if !strings.HasPrefix(r.String(), "age1") {
-		t.Fatalf("unexpected recipient %q", r.String())
+	if !strings.HasPrefix(pub, "age1pq1") {
+		t.Fatalf("public key %q is not a post-quantum (age1pq1) key", pub)
+	}
+	if !id.PostQuantum() {
+		t.Fatal("a generated vault key must be post-quantum")
+	}
+}
+
+// legacyKey returns an X25519 secret key, as vlt 0.1 to 0.3 generated.
+func legacyKey(t *testing.T) *age.X25519Identity {
+	t.Helper()
+	x, err := age.GenerateX25519Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return x
+}
+
+func TestParseIdentity_AcceptsALegacyX25519Key(t *testing.T) {
+	t.Parallel()
+
+	x := legacyKey(t)
+	id, err := crypto.ParseIdentity([]byte(x.String()))
+	if err != nil {
+		t.Fatalf("ParseIdentity: %v", err)
+	}
+	defer id.Zero()
+	if id.PostQuantum() {
+		t.Fatal("an X25519 key is not post-quantum")
+	}
+	if pub, err := id.PublicKey(); err != nil || pub != x.Recipient().String() {
+		t.Fatalf("PublicKey = %q, %v; want %q", pub, err, x.Recipient().String())
+	}
+	ciphertext, err := crypto.Encrypt(id, []byte("x"))
+	if err != nil {
+		t.Fatalf("Encrypt: %v", err)
+	}
+	if !bytes.Contains(ciphertext, []byte("\n-> X25519 ")) {
+		t.Fatal("a legacy key encrypts to its X25519 recipient")
+	}
+	if got, err := crypto.Decrypt(id, ciphertext); err != nil || string(got) != "x" {
+		t.Fatalf("Decrypt = %q, %v", got, err)
+	}
+}
+
+func TestParseIdentity_AcceptsAPostQuantumKey(t *testing.T) {
+	t.Parallel()
+
+	h, err := age.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := crypto.ParseIdentity([]byte(h.String()))
+	if err != nil {
+		t.Fatalf("ParseIdentity: %v", err)
+	}
+	defer id.Zero()
+	if !id.PostQuantum() {
+		t.Fatal("an AGE-SECRET-KEY-PQ-1 key is post-quantum")
+	}
+	if pub, err := id.PublicKey(); err != nil || pub != h.Recipient().String() {
+		t.Fatalf("PublicKey = %q, %v; want %q", pub, err, h.Recipient().String())
+	}
+}
+
+func TestDecrypt_AKeyCannotReadTheOtherKindsFiles(t *testing.T) {
+	t.Parallel()
+
+	legacy, err := crypto.ParseIdentity([]byte(legacyKey(t).String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer legacy.Zero()
+	pq := newID(t)
+
+	toLegacy, err := crypto.Encrypt(legacy, []byte("x"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	toPQ, err := crypto.Encrypt(pq, []byte("x"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := crypto.Decrypt(pq, toLegacy); err == nil {
+		t.Fatal("the post-quantum key read a file encrypted to the legacy key")
+	}
+	if _, err := crypto.Decrypt(legacy, toPQ); err == nil {
+		t.Fatal("the legacy key read a file encrypted to the post-quantum key")
 	}
 }
 
 func TestGenerateIdentity_KeysAreUnique(t *testing.T) {
 	t.Parallel()
 
-	a, err := newID(t).Recipient()
+	a, err := newID(t).PublicKey()
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := newID(t).Recipient()
+	b, err := newID(t).PublicKey()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a.String() == b.String() {
+	if a == b {
 		t.Fatal("two generated keys share a recipient")
 	}
 }
@@ -58,17 +144,17 @@ func TestIdentity_Zero_IsIdempotent(t *testing.T) {
 	id := newID(t)
 	id.Zero()
 	id.Zero()
-	if _, err := id.Recipient(); !errors.Is(err, crypto.ErrIdentityZeroed) {
+	if _, err := id.PublicKey(); !errors.Is(err, crypto.ErrIdentityZeroed) {
 		t.Fatalf("expected ErrIdentityZeroed after Zero, got %v", err)
 	}
 }
 
-func TestIdentity_Recipient_FailsAfterZero(t *testing.T) {
+func TestIdentity_PublicKey_FailsAfterZero(t *testing.T) {
 	t.Parallel()
 
 	id := newID(t)
 	id.Zero()
-	if _, err := id.Recipient(); !errors.Is(err, crypto.ErrIdentityZeroed) {
+	if _, err := id.PublicKey(); !errors.Is(err, crypto.ErrIdentityZeroed) {
 		t.Fatalf("expected ErrIdentityZeroed, got %v", err)
 	}
 }
@@ -76,22 +162,31 @@ func TestIdentity_Recipient_FailsAfterZero(t *testing.T) {
 func TestWrapUnwrap_RoundTrip(t *testing.T) {
 	t.Parallel()
 
-	id := newID(t)
-	wrapped, err := crypto.WrapIdentity("correct-horse", id, 10)
+	legacy, err := crypto.ParseIdentity([]byte(legacyKey(t).String()))
 	if err != nil {
-		t.Fatalf("WrapIdentity: %v", err)
+		t.Fatal(err)
 	}
+	t.Cleanup(legacy.Zero)
+	for name, id := range map[string]*crypto.Identity{"post-quantum": newID(t), "legacy X25519": legacy} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			wrapped, err := crypto.WrapIdentity("correct-horse", id, 10)
+			if err != nil {
+				t.Fatalf("WrapIdentity: %v", err)
+			}
 
-	got, err := crypto.UnwrapIdentity("correct-horse", wrapped)
-	if err != nil {
-		t.Fatalf("UnwrapIdentity: %v", err)
-	}
-	defer got.Zero()
+			got, err := crypto.UnwrapIdentity("correct-horse", wrapped)
+			if err != nil {
+				t.Fatalf("UnwrapIdentity: %v", err)
+			}
+			defer got.Zero()
 
-	want, _ := id.Recipient()
-	have, _ := got.Recipient()
-	if want.String() != have.String() {
-		t.Fatal("unwrapped key differs from the original")
+			want, _ := id.PublicKey()
+			have, _ := got.PublicKey()
+			if want != have || got.PostQuantum() != id.PostQuantum() {
+				t.Fatal("unwrapped key differs from the original")
+			}
+		})
 	}
 }
 
@@ -169,6 +264,8 @@ func TestIsSecretKey(t *testing.T) {
 		want  bool
 	}{
 		{"secret key", "AGE-SECRET-KEY-1QQQ", true},
+		{"post-quantum secret key", "AGE-SECRET-KEY-PQ-1QQQ", true},
+		{"plugin key", "AGE-PLUGIN-YUBIKEY-1QQQ", false},
 		{"legacy sentinel", "unlocked", false},
 		{"empty", "", false},
 	}
@@ -229,4 +326,61 @@ func TestMaxWorkFactor_IsNotBelowTheDefault(t *testing.T) {
 		t.Fatalf("MaxWorkFactor %d is below DefaultWorkFactor %d: vlt couldn't open its own vaults",
 			crypto.MaxWorkFactor, crypto.DefaultWorkFactor)
 	}
+}
+
+func TestWrapIdentityToKey_RoundTripsALegacyKeyUnderAPostQuantumOne(t *testing.T) {
+	t.Parallel()
+
+	legacy, err := crypto.ParseIdentity([]byte(legacyKey(t).String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer legacy.Zero()
+	pq := newID(t)
+
+	wrapped, err := crypto.WrapIdentityToKey(pq, legacy)
+	if err != nil {
+		t.Fatalf("WrapIdentityToKey: %v", err)
+	}
+	header, _, _ := bytes.Cut(wrapped, []byte("\n---"))
+	if !bytes.Contains(header, []byte("\n-> mlkem768x25519 ")) || bytes.Contains(header, []byte("\n-> X25519 ")) {
+		t.Fatalf("the kept key should be encrypted to the post-quantum key only:\n%s", header)
+	}
+	if bytes.Contains(wrapped, []byte("AGE-SECRET-KEY")) {
+		t.Fatal("the wrapped key is in the clear")
+	}
+
+	got, err := crypto.UnwrapIdentityWithKey(pq, wrapped)
+	if err != nil {
+		t.Fatalf("UnwrapIdentityWithKey: %v", err)
+	}
+	defer got.Zero()
+	if mustPub(t, got) != mustPub(t, legacy) || got.PostQuantum() {
+		t.Fatal("unwrapped key differs from the original")
+	}
+	if _, err := crypto.UnwrapIdentityWithKey(newID(t), wrapped); err == nil {
+		t.Fatal("another key unwrapped it")
+	}
+}
+
+func TestUnwrapIdentityWithKey_RefusesAFileThatHoldsNoKey(t *testing.T) {
+	t.Parallel()
+
+	pq := newID(t)
+	notAKey, err := crypto.Encrypt(pq, []byte(`{"name":"x"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := crypto.UnwrapIdentityWithKey(pq, notAKey); err == nil {
+		t.Fatal("a secret was taken for a key")
+	}
+}
+
+func mustPub(t *testing.T, id *crypto.Identity) string {
+	t.Helper()
+	pub, err := id.PublicKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pub
 }

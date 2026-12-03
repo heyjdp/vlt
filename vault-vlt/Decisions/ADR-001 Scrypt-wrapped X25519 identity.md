@@ -13,7 +13,7 @@ aliases:
 # ADR-001: Scrypt-wrapped X25519 identity
 
 ## Status
-**Accepted** and implemented by [[F01 Scrypt-wrapped identity]]. It was raised by the [[2026-10-27 Code Review]].
+**Accepted** and implemented by [[F01 Scrypt-wrapped identity]]. It was raised by the [[2026-10-27 Code Review]]. [[ADR-003 Post-quantum vault key]] replaces the X25519 key with a post-quantum one and keeps the rest of this design.
 
 Implementation notes:
 - The format is recorded in `vlt.json`, not a header line.

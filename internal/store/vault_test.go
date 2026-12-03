@@ -159,7 +159,7 @@ func TestStore_Create_WritesFormatMarker(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadFile: %v", err)
 	}
-	if !bytes.Contains(data, []byte(`"format":2`)) {
+	if !bytes.Contains(data, []byte(`"format":3`)) {
 		t.Fatalf("unexpected format marker: %s", data)
 	}
 }
@@ -508,7 +508,7 @@ func TestStore_Open_RejectsNewerFormat(t *testing.T) {
 
 	dir := t.TempDir()
 	createVault(t, dir).Close()
-	if err := os.WriteFile(filepath.Join(dir, "vlt.json"), []byte(`{"format":3}`), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "vlt.json"), []byte(`{"format":4}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 

@@ -429,6 +429,9 @@ func (a *App) unlocked(ctx context.Context, s *store.Store) {
 
 	a.announceRelease()
 
+	if s.UpgradeUndone() {
+		dialog.ShowInformation("Some secrets can't be read", upgradeUndoneMessage(s.UpgradeUndoneReason(), s.UpgradeBlockedBy()), a.window)
+	}
 	if skipped := s.SkippedFiles(); len(skipped) > 0 {
 		dialog.ShowInformation("Some secrets were not migrated",
 			fmt.Sprintf("%d file(s) could not be decrypted with this passphrase and were left untouched:\n%s",
@@ -586,5 +589,32 @@ func (a *App) hideLockWarning() {
 	if d := a.lockWarning; d != nil {
 		a.lockWarning = nil
 		d.Hide()
+	}
+}
+
+// upgradeUndoneMessage explains a vault whose upgrade to a post-quantum key
+// an older copy of vlt undid, and that this unlock can't put back, for the
+// reason why; blocked, if not "", is the secret file on another key that
+// stopped it.
+func upgradeUndoneMessage(why store.UndoneReason, blocked string) string {
+	const undone = "An older copy of vlt undid this vault's upgrade to a post-quantum key. " +
+		"Some secrets can't be read with this passphrase, and the passphrase can't be changed for now.\n\n"
+	switch {
+	case blocked != "":
+		return undone + "vlt won't put the upgrade back, because " + blocked + " is encrypted to a key the upgrade didn't replace, " +
+			"which only the vault key file may still hold. To read it, unlock with the passphrase the vault key file takes now " +
+			"and copy that secret out. If it isn't one of this vault's secrets, move the file out of the vault folder, " +
+			"then lock the vault and unlock it with this passphrase again."
+	case why == store.UndoneNoRetiredKey:
+		return undone + "vlt.retired.age, which holds the vault's previous key, is missing or can't be read: restore it from a backup " +
+			"to read every secret with this passphrase. Until then, secrets on the previous key can be read by unlocking " +
+			"with the passphrase the vault key file takes now."
+	case why == store.UndoneOtherKey:
+		return undone + "The vault key file holds a key the upgrade didn't replace, so vlt won't replace it. " +
+			"Quit older copies of vlt; secrets on that key can be read by unlocking with this passphrase."
+	default:
+		return undone + "If an older copy changed the passphrase, quit older copies of vlt, then lock the vault and unlock it with the passphrase " +
+			"it had before that change: every secret will be readable again (with vlt.retired.age, which holds the vault's previous key), " +
+			"and the vault goes back to that passphrase."
 	}
 }

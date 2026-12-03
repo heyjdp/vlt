@@ -1,9 +1,14 @@
 // Package crypto provides age-based encryption primitives for the vlt secret manager.
 //
-// A vault is protected by a single random X25519 identity (the vault key).
+// A vault is protected by a single random age identity (the vault key).
 // Secrets are encrypted to that key, which is cheap. The vault key itself is
 // stored encrypted to the user's passphrase with age's scrypt recipient, so
 // unlocking costs exactly one scrypt derivation regardless of vault size.
+//
+// New vault keys are post-quantum: age's hybrid ML-KEM-768 + X25519 keys
+// (AGE-SECRET-KEY-PQ-1...). Vaults made by vlt 0.1 to 0.3 have an X25519
+// key (AGE-SECRET-KEY-1...), which this package still reads so that the
+// store can move their secrets to a post-quantum key.
 package crypto
 
 import (
@@ -12,6 +17,7 @@ import (
 	"fmt"
 	"io"
 	"strconv"
+	"strings"
 	"sync"
 
 	"filippo.io/age"
@@ -42,41 +48,92 @@ const MaxWorkFactor = 20
 // above MaxWorkFactor; no key derivation is run for it.
 var ErrWorkFactorTooHigh = errors.New("the passphrase-protected file asks for more key-derivation work than vlt allows")
 
-// Identity is a vault key: an age X25519 identity whose encoded secret key is
-// held in a memguard LockedBuffer (mlock'd, guard pages). Zero destroys that
+// Encoded secret key prefixes: age's X25519 keys, and its hybrid
+// post-quantum (ML-KEM-768 + X25519) keys.
+const (
+	x25519KeyPrefix = "AGE-SECRET-KEY-1"
+	hybridKeyPrefix = "AGE-SECRET-KEY-PQ-1"
+)
+
+// Identity is a vault key: an age identity whose encoded secret key is held
+// in a memguard LockedBuffer (mlock'd, guard pages). Zero destroys that
 // buffer when the vault is locked. Protection is best-effort: age's parsed
-// X25519Identity, and transient string copies made while parsing and
-// generating, live on the ordinary Go heap until garbage-collected, and Go
-// provides no way to wipe them.
+// identity, and transient string copies made while parsing and generating,
+// live on the ordinary Go heap until garbage-collected, and Go provides no
+// way to wipe them.
 type Identity struct {
-	mu     sync.Mutex
-	buf    *memguard.LockedBuffer
-	parsed *age.X25519Identity
+	// postQuantum and publicKey are set once, by ParseIdentity.
+	postQuantum bool
+	publicKey   string
+
+	// mu guards buf, parsed and recipient; parsed is nil once zeroed.
+	mu        sync.Mutex
+	buf       *memguard.LockedBuffer
+	parsed    age.Identity
+	recipient age.Recipient
 }
 
-// GenerateIdentity creates a new random vault key.
+// GenerateIdentity creates a new random vault key. It is post-quantum.
 func GenerateIdentity() (*Identity, error) {
-	x, err := age.GenerateX25519Identity()
+	h, err := age.GenerateHybridIdentity()
 	if err != nil {
 		return nil, fmt.Errorf("crypto.GenerateIdentity: %w", err)
 	}
-	return ParseIdentity([]byte(x.String()))
+	return ParseIdentity([]byte(h.String()))
 }
 
-// ParseIdentity builds a vault key from an "AGE-SECRET-KEY-1..." string.
-// secretKey is moved into a LockedBuffer and the caller's slice is wiped.
+// ParseIdentity builds a vault key from an "AGE-SECRET-KEY-PQ-1..." or a
+// legacy "AGE-SECRET-KEY-1..." string. secretKey is moved into a
+// LockedBuffer and the caller's slice is wiped.
 func ParseIdentity(secretKey []byte) (*Identity, error) {
 	buf := memguard.NewBufferFromBytes(secretKey)
-	x, err := age.ParseX25519Identity(string(buf.Bytes()))
+	id, err := parseKey(string(buf.Bytes()))
 	if err != nil {
 		buf.Destroy()
 		return nil, fmt.Errorf("crypto.ParseIdentity: %w", err)
 	}
-	return &Identity{buf: buf, parsed: x}, nil
+	id.buf = buf
+	return id, nil
 }
 
-// x25519 returns the parsed identity, or ErrIdentityZeroed.
-func (id *Identity) x25519() (*age.X25519Identity, error) {
+// parseKey parses an encoded secret key of either kind, without its buffer.
+func parseKey(s string) (*Identity, error) {
+	if strings.HasPrefix(s, hybridKeyPrefix) {
+		h, err := age.ParseHybridIdentity(s)
+		if err != nil {
+			return nil, err
+		}
+		r := h.Recipient()
+		return &Identity{postQuantum: true, publicKey: r.String(), parsed: h, recipient: r}, nil
+	}
+	x, err := age.ParseX25519Identity(s)
+	if err != nil {
+		return nil, err
+	}
+	r := x.Recipient()
+	return &Identity{publicKey: r.String(), parsed: x, recipient: r}, nil
+}
+
+// PostQuantum reports whether the vault key is a hybrid post-quantum key.
+// A legacy X25519 key is not: files encrypted to it could be decrypted by
+// a future quantum computer.
+func (id *Identity) PostQuantum() bool {
+	return id.postQuantum
+}
+
+// PublicKey returns the key's public recipient, "age1pq1..." or (legacy)
+// "age1...", which tells two vault keys apart.
+func (id *Identity) PublicKey() (string, error) {
+	id.mu.Lock()
+	defer id.mu.Unlock()
+	if id.parsed == nil {
+		return "", fmt.Errorf("crypto.Identity.PublicKey: %w", ErrIdentityZeroed)
+	}
+	return id.publicKey, nil
+}
+
+// identity returns the parsed identity, or ErrIdentityZeroed.
+func (id *Identity) identity() (age.Identity, error) {
 	id.mu.Lock()
 	defer id.mu.Unlock()
 	if id.parsed == nil {
@@ -85,13 +142,15 @@ func (id *Identity) x25519() (*age.X25519Identity, error) {
 	return id.parsed, nil
 }
 
-// Recipient returns the public recipient secrets are encrypted to.
-func (id *Identity) Recipient() (*age.X25519Recipient, error) {
-	x, err := id.x25519()
-	if err != nil {
-		return nil, fmt.Errorf("crypto.Identity.Recipient: %w", err)
+// recipientOf returns the public recipient secrets are encrypted to, or
+// ErrIdentityZeroed.
+func (id *Identity) recipientOf() (age.Recipient, error) {
+	id.mu.Lock()
+	defer id.mu.Unlock()
+	if id.parsed == nil {
+		return nil, ErrIdentityZeroed
 	}
-	return x.Recipient(), nil
+	return id.recipient, nil
 }
 
 // Zero destroys the secure buffer and marks the identity as unusable.
@@ -102,6 +161,7 @@ func (id *Identity) Zero() {
 	if id.parsed != nil {
 		id.buf.Destroy()
 		id.parsed = nil
+		id.recipient = nil
 	}
 }
 
@@ -186,10 +246,45 @@ func UnwrapIdentity(passphrase string, wrapped []byte) (*Identity, error) {
 	return id, nil
 }
 
-// IsSecretKey reports whether plaintext looks like an age X25519 secret key,
-// which distinguishes a format-2 vlt.age from a legacy sentinel.
+// WrapIdentityToKey encrypts the vault key id to another vault key, to,
+// without a passphrase: whoever holds to can recover id. The store keeps a
+// vault's previous key this way after a format upgrade. It runs no key
+// derivation.
+func WrapIdentityToKey(to, id *Identity) ([]byte, error) {
+	r, err := to.recipientOf()
+	if err != nil {
+		return nil, fmt.Errorf("crypto.WrapIdentityToKey: %w", err)
+	}
+	out, err := wrapTo(r, id)
+	if err != nil {
+		return nil, fmt.Errorf("crypto.WrapIdentityToKey: %w", err)
+	}
+	return out, nil
+}
+
+// UnwrapIdentityWithKey decrypts a vault key that WrapIdentityToKey
+// encrypted to key.
+func UnwrapIdentityWithKey(key *Identity, wrapped []byte) (*Identity, error) {
+	plaintext, err := Decrypt(key, wrapped)
+	if err != nil {
+		return nil, fmt.Errorf("crypto.UnwrapIdentityWithKey: %w", err)
+	}
+	if !IsSecretKey(plaintext) {
+		Wipe(plaintext)
+		return nil, fmt.Errorf("crypto.UnwrapIdentityWithKey: %w", errors.New("wrapped payload is not an age secret key"))
+	}
+	id, err := ParseIdentity(plaintext)
+	if err != nil {
+		return nil, fmt.Errorf("crypto.UnwrapIdentityWithKey: %w", err)
+	}
+	return id, nil
+}
+
+// IsSecretKey reports whether plaintext looks like an age secret key, hybrid
+// post-quantum or X25519, which distinguishes a vault key in vlt.age from a
+// legacy sentinel.
 func IsSecretKey(plaintext []byte) bool {
-	return bytes.HasPrefix(plaintext, []byte("AGE-SECRET-KEY-1"))
+	return bytes.HasPrefix(plaintext, []byte(hybridKeyPrefix)) || bytes.HasPrefix(plaintext, []byte(x25519KeyPrefix))
 }
 
 // DecryptWithPassphrase decrypts a file that was encrypted directly to a

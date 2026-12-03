@@ -29,16 +29,16 @@ func TestEncryptDecrypt_RoundTrip(t *testing.T) {
 	}
 }
 
-func TestEncrypt_UsesX25519NotScrypt(t *testing.T) {
+func TestEncrypt_UsesTheHybridPostQuantumRecipientOnly(t *testing.T) {
 	t.Parallel()
 
 	ciphertext, err := crypto.Encrypt(newID(t), []byte("x"))
 	if err != nil {
 		t.Fatalf("Encrypt: %v", err)
 	}
-	if !bytes.Contains(ciphertext, []byte("\n-> X25519 ")) || bytes.Contains(ciphertext, []byte("\n-> scrypt ")) {
-		header, _, _ := bytes.Cut(ciphertext, []byte("---"))
-		t.Fatalf("secret should be encrypted to an X25519 recipient only:\n%s", header)
+	header, _, _ := bytes.Cut(ciphertext, []byte("\n---"))
+	if bytes.Count(header, []byte("\n-> ")) != 1 || !bytes.Contains(header, []byte("\n-> mlkem768x25519 ")) {
+		t.Fatalf("secret should be encrypted to one ML-KEM-768 + X25519 recipient:\n%s", header)
 	}
 }
 
@@ -248,4 +248,48 @@ func encryptToRecipient(r age.Recipient, plaintext []byte) ([]byte, error) {
 		return nil, err
 	}
 	return buf.Bytes(), nil
+}
+
+func TestUnwraps_ChecksTheHeaderOnly(t *testing.T) {
+	t.Parallel()
+
+	id := newID(t)
+	ciphertext, err := crypto.Encrypt(id, bytes.Repeat([]byte("x"), 200))
+	if err != nil {
+		t.Fatalf("Encrypt: %v", err)
+	}
+	if err := crypto.Unwraps(id, ciphertext); err != nil {
+		t.Errorf("Unwraps with its recipient = %v; want nil", err)
+	}
+	// Cut short after the header: Decrypt fails, Unwraps doesn't.
+	cut := ciphertext[:len(ciphertext)-100]
+	if _, err := crypto.Decrypt(id, cut); err == nil {
+		t.Fatal("setup: Decrypt read a file cut short")
+	}
+	if err := crypto.Unwraps(id, cut); err != nil {
+		t.Errorf("Unwraps on a file cut short after its header = %v; want nil", err)
+	}
+	if err := crypto.Unwraps(newID(t), ciphertext); err == nil {
+		t.Error("Unwraps with another key = nil; want an error")
+	}
+}
+
+func TestUnwraps_TellsAnotherRecipientFromAFileNoOneCanRead(t *testing.T) {
+	t.Parallel()
+
+	id := newID(t)
+	ciphertext, err := crypto.Encrypt(id, []byte("x"))
+	if err != nil {
+		t.Fatalf("Encrypt: %v", err)
+	}
+	if err := crypto.Unwraps(newID(t), ciphertext); !errors.Is(err, crypto.ErrNotRecipient) {
+		t.Errorf("Unwraps with another key = %v; want ErrNotRecipient", err)
+	}
+	// Cut inside the body's nonce: nobody can read it, but it is not
+	// another recipient's either.
+	header, _, _ := bytes.Cut(ciphertext, []byte("\n---"))
+	end := len(header) + bytes.IndexByte(ciphertext[len(header)+1:], '\n') + 2
+	if err := crypto.Unwraps(id, ciphertext[:end+4]); err == nil || errors.Is(err, crypto.ErrNotRecipient) {
+		t.Errorf("Unwraps on a file cut inside its nonce = %v; want an error other than ErrNotRecipient", err)
+	}
 }
