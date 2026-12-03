@@ -186,7 +186,7 @@ Added 2026-11-12, from the fourth architecture review, which found the productio
 - [[F53 App test rig]]
 
 ### Phase 15: Post-quantum vault key
-Added 2026-12-02, after age's post-quantum notice. Goal: secrets encrypted to a post-quantum vault key, and older vaults upgraded on unlock ([[ADR-003 Post-quantum vault key]]). Built on the branch `feat/pq-vault-key` for 0.4.0 and held there until the user decides whether to merge.
+Added 2026-12-02, after age's post-quantum notice. Goal: secrets encrypted to a post-quantum vault key, and older vaults upgraded on unlock ([[ADR-003 Post-quantum vault key]]). Built on the branch `feat/pq-vault-key` for 0.4.0 and merged into `main` on 2026-12-03.
 - [[F54 Post-quantum vault key]]
 
 ## Tracker

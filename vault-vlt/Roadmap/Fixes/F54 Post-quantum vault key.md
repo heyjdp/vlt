@@ -6,7 +6,7 @@ aliases:
 tags:
   - fix
 severity: medium
-status: in-progress
+status: done
 phase: 15
 area: crypto
 review_finding: "age's post-quantum notice (age-encryption.org/pq-warning)"
@@ -67,7 +67,7 @@ created: 2026-12-02
 
 # F54: Post-quantum vault key
 
-Implements [[ADR-003 Post-quantum vault key]]. Built on the branch `feat/pq-vault-key` for 0.4.0 and held there, unmerged and unpushed, until the user decides.
+Implements [[ADR-003 Post-quantum vault key]]. Built on the branch `feat/pq-vault-key` for 0.4.0, and merged into `main` on 2026-12-03 after the user tested a build of it.
 
 ## Problem
 - **Secrets were encrypted to an X25519 vault key** ([[ADR-001 Scrypt-wrapped X25519 identity]]). age's author now advises moving to post-quantum keys: a file encrypted to an X25519 key and copied today could be decrypted by a future quantum computer.
@@ -223,7 +223,7 @@ Known limits: (a) if an unlock is killed or loses its connection between writing
 - [x] Independent verification of the tenth version (35f5e6c and 6c26d77): code review found no bugs; both reviews suggested dropping `keptCopy`, done in 6fb537a
 - [x] An abandoned commit removes a key copy whose write reported an error, leaves one another copy replaced, and keeps one whose `vlt.age` write may have landed; the stale-copy rule's vault-level files; the error and dialog texts (`TestUpgrade_AnAbandonedCommitRemovesAKeyCopyWhoseWriteReportedAnError`, `TestUpgrade_AnAbandonedCommitLeavesAKeyCopyAnotherCopyReplaced`, `TestUpgrade_AnUpgradeWhoseVltAgeWriteMayHaveLandedKeepsItsKeyCopy`, `TestCopyTo_ASecretsCopyWhoseVaultFileChangedSinceIsAStaleCopy`, `TestCopyTo_AnIdenticalMarkerDoesntMakeAFolderThisVaultsCopy`, `TestErrRestorePending_GivesTheStepsWithoutBlamingAnOlderCopy`, `TestUpgradeUndoneMessage_OtherPassphraseNamesTheRetiredKey`)
 - [x] Independent verification of the eleventh version (6fb537a): code review found no bugs (the second clean code review in a row); its three surviving mutants are covered by `keycopy_lostreply_internal_test.go` (8b1d3bb)
-- [ ] Merged (held for the user's decision)
+- [x] Merged (2026-12-03, after the user tested a build)
 
 ## Related
 - [[ADR-003 Post-quantum vault key]]

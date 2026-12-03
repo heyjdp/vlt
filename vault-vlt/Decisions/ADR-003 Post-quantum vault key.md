@@ -3,7 +3,7 @@ title: "ADR-003: Post-quantum vault key"
 tags:
   - decision
   - crypto
-status: proposed
+status: accepted
 date: 2026-12-02
 supersedes:
 aliases:
@@ -13,7 +13,7 @@ aliases:
 # ADR-003: Post-quantum vault key
 
 ## Status
-**Proposed.** Built by [[F54 Post-quantum vault key]] on the branch `feat/pq-vault-key`, for 0.4.0. It is held there, not merged, until the user decides: the prompt was age's notice rather than an advisory, and the user wants to see how the claims about quantum computers settle first.
+**Accepted** (2026-12-03) and implemented by [[F54 Post-quantum vault key]], for 0.4.0. It was held on the branch `feat/pq-vault-key` until the user had tested a build of it, then merged into `main`.
 
 It changes the key type that [[ADR-001 Scrypt-wrapped X25519 identity]] chose. ADR-001's design (one random vault key, wrapped to the passphrase with scrypt, one scrypt per unlock) is unchanged.
 
