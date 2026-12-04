@@ -5,6 +5,8 @@ All notable changes to vlt are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-04
+
 ### Changed
 - Built with Fyne 2.8.3 (was 2.8.2).
 
