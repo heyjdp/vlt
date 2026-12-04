@@ -5,6 +5,9 @@ All notable changes to vlt are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- Built with Fyne 2.8.3 (was 2.8.2).
+
 ## [0.4.0] - 2026-12-03
 
 ### Security
