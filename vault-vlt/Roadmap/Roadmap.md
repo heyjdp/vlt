@@ -190,7 +190,7 @@ Added 2026-12-02, after age's post-quantum notice. Goal: secrets encrypted to a 
 - [[F54 Post-quantum vault key]]
 
 ### Phase 16: Another vault from the start screens
-Added 2026-12-14, after the user's server changed address by DHCP and the error screen had nowhere to type the new one. Goal: the unlock and error screens take another location (the error screen's box holding the one that failed, to correct), and every start screen lists the recent vaults. Built on the branch `feat/recent-vaults`, which also carries the go1.27.5 toolchain update (from `fix/go1.27.5`). ==Not merged==: held for the user's testing.
+Added 2026-12-14, after the user's server changed address by DHCP and the error screen had nowhere to type the new one. Goal: every start screen takes another location in one box with a drop-down of the recent vaults (the error screen's box holding the location that failed, to correct). Built on the branch `feat/recent-vaults`, which also carries the go1.27.5 toolchain and `pkg/sftp` v1.13.13 updates (from `fix/go1.27.5`). ==Not merged==: held for the user's testing.
 - [[F55 Open another vault from the start screens]]
 
 ## Tracker
@@ -229,4 +229,4 @@ Each fix note's `status` property is one of `todo`, `in-progress`, or `done`. Th
 > Verification found, and fixed before the merge: `AppDeps` without its required fields compiled and then panicked (`NewApp` now returns an error naming them, and a nil logger means the default), `NewApp`'s fallback to the system browser ran in no test, rig options that contradict each other were silently ignored, and the documentation said `NewApp` filled in more than it does.
 
 > [!warning] Phase 16 is held for testing (2026-12-14)
-> [[F55 Open another vault from the start screens]] is built on `feat/recent-vaults` with its tests and documentation; the independent code and tests reviews are under way. The branch is not merged into `main` until the user has tested a build.
+> [[F55 Open another vault from the start screens]] is built on `feat/recent-vaults` with its tests and documentation. The first code review found that an arrow key on the recent-vaults list switched vault at once, even while disabled; the list became a drop-down in the location box (e2020b5). The first tests review's surviving mutants are now covered. The second-round reviews are under way. The branch is not merged into `main` until the user has tested a build.

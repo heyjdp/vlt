@@ -83,5 +83,5 @@ Where a vault is: a folder on this computer, or a folder on a server. A location
 _Avoid_: vault path (a location may be on a server)
 
 **Recent vaults**:
-The last few vault locations where a vault was unlocked or created, other than the current one, offered on the start screens so a person can go back to one without typing it.
+The last few vault locations where a vault was unlocked or created, other than the current one, offered in the start screens' location box so a person can go back to one without typing it.
 _Avoid_: history, favourites, bookmarks
