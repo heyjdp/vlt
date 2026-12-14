@@ -380,7 +380,11 @@ func (r *appRig) screenInputs() ([]fyne.Disableable, *widget.ProgressBarInfinite
 	switch r.shownScreen() {
 	case screenUnlock:
 		s := r.app.unlockScreen
-		return []fyne.Disableable{s.entry, s.unlockBtn}, s.progress
+		inputs := []fyne.Disableable{s.entry, s.unlockBtn}
+		if s.picker != nil {
+			inputs = append(inputs, s.picker.inputs()...)
+		}
+		return inputs, s.progress
 	case screenCreate:
 		s := r.app.createScreen
 		inputs := []fyne.Disableable{s.entry, s.confirm, s.createBtn}
@@ -388,6 +392,9 @@ func (r *appRig) screenInputs() ([]fyne.Disableable, *widget.ProgressBarInfinite
 			if b != nil {
 				inputs = append(inputs, b)
 			}
+		}
+		if s.recent != nil {
+			inputs = append(inputs, s.recent)
 		}
 		return inputs, s.progress
 	default:

@@ -59,6 +59,9 @@ type App struct {
 	clipboard    *clipboardClearer
 	unlockScreen *UnlockScreen
 	createScreen *CreateScreen
+	// picker is the unlock or error screen's way to open another vault;
+	// nil when the location is fixed or neither screen is shown.
+	picker *vaultPicker
 	// main is the main view while the vault is unlocked, nil while locked.
 	main      *mainView
 	statusBar *widget.Label
@@ -213,7 +216,7 @@ func newApp(deps *AppDeps) *App {
 // screen shown before had started is abandoned.
 func (a *App) showUnlockScreen() {
 	a.opener.Abandon()
-	a.unlockScreen, a.createScreen = nil, nil
+	a.unlockScreen, a.createScreen, a.picker = nil, nil, nil
 	// A location that does not parse is shown as given, with the reason.
 	if text, unusable := a.settings.UnusableVault(); unusable != nil {
 		a.setScreen(a.vaultErrorContent(text, unusable))
@@ -227,14 +230,21 @@ func (a *App) showUnlockScreen() {
 			// Never offer to create a vault over a directory we cannot inspect.
 			a.setScreen(a.vaultErrorContent(dir, err))
 		case exists:
-			a.unlockScreen = NewUnlockScreen(a.window, dir, a.onUnlock)
+			a.picker = a.newVaultPicker("")
+			a.unlockScreen = NewUnlockScreen(a.window, dir, a.onUnlock, a.picker)
 			a.setScreen(a.unlockScreen.Content())
 		default:
 			var onOpen, onServer func()
 			if _, fixed := a.settings.SetByEnv(SettingVault); !fixed {
 				onOpen, onServer = a.chooseExistingVault, a.chooseServerVault
 			}
-			a.createScreen = NewCreateScreen(dir, a.onCreate, onOpen, onServer)
+			// The create screen's own buttons open a folder or a server;
+			// it adds the recent vaults.
+			var recent *widget.Select
+			if onOpen != nil {
+				recent = newRecentVaults(a.settings.RecentVaults(), a.useVault)
+			}
+			a.createScreen = NewCreateScreen(dir, a.onCreate, onOpen, onServer, recent)
 			a.setScreen(a.createScreen.Content())
 		}
 	})
@@ -255,9 +265,29 @@ func (a *App) statusRow() fyne.CanvasObject {
 			container.New(layout.NewCustomPaddedLayout(0, 0, 6, 6), a.statusBar)))
 }
 
+// newVaultPicker returns the picker for the unlock or error screen, its
+// box holding current (see newVaultPicker), or nil while VLT_VAULT_DIR
+// fixes the location.
+func (a *App) newVaultPicker(current string) *vaultPicker {
+	if _, fixed := a.settings.SetByEnv(SettingVault); fixed {
+		return nil
+	}
+	return newVaultPicker(current, a.settings.RecentVaults(), a.useVault, a.ops.pickFolder)
+}
+
+// useVault switches to the vault at loc, chosen on a start screen, and
+// shows its screen. Like a switch in Settings, the location is saved only
+// once a vault there is unlocked or created.
+func (a *App) useVault(loc store.Location) {
+	a.log.Info("using another vault", "location", loc.String())
+	a.settings.ProposeVault(loc)
+	a.showUnlockScreen()
+}
+
 // vaultErrorContent explains why the vault at dir cannot be used and offers
 // a retry (for example after fixing permissions, or once the server is
-// back), and, for a vault elsewhere, a way back to the default local vault.
+// back), another location (the box starts with dir, to correct), and, for
+// a vault elsewhere, a way back to the default local vault.
 func (a *App) vaultErrorContent(dir string, err error) fyne.CanvasObject {
 	heading := "Cannot read the vault directory"
 	if isServerError(err) {
@@ -278,6 +308,9 @@ func (a *App) vaultErrorContent(dir string, err error) fyne.CanvasObject {
 		})
 		local.Importance = widget.LowImportance
 		objects = append(objects, local)
+	}
+	if a.picker = a.newVaultPicker(dir); a.picker != nil {
+		objects = append(objects, widget.NewSeparator(), a.picker.content)
 	}
 	return centeredCard(createFormWidth, objects...)
 }
@@ -416,7 +449,7 @@ func inUseMessage(l *store.LockInfo) string {
 // created, on which the session has begun with context ctx. It runs on the
 // main goroutine.
 func (a *App) unlocked(ctx context.Context, s *store.Store) {
-	a.unlockScreen, a.createScreen = nil, nil
+	a.unlockScreen, a.createScreen, a.picker = nil, nil, nil
 	a.log.Info("vault unlocked", "dir", a.settings.Vault().String())
 	a.settings.CommitVault()
 

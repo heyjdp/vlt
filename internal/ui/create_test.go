@@ -48,7 +48,7 @@ func TestCreateScreen_MismatchShowsErrorAndDoesNotCreate(t *testing.T) {
 	test.NewTempApp(t)
 
 	called := false
-	s := NewCreateScreen("/tmp/vault", func(string) { called = true }, nil, nil)
+	s := NewCreateScreen("/tmp/vault", func(string) { called = true }, nil, nil, nil)
 	test.NewTempWindow(t, s.Content())
 
 	test.Type(s.entry, "correct horse battery")
@@ -70,7 +70,7 @@ func TestCreateScreen_ErrorClearsAfterSuccessfulRetry(t *testing.T) {
 	test.NewTempApp(t)
 
 	created := false
-	s := NewCreateScreen("/tmp/vault", func(string) { created = true }, nil, nil)
+	s := NewCreateScreen("/tmp/vault", func(string) { created = true }, nil, nil, nil)
 	test.NewTempWindow(t, s.Content())
 
 	test.Type(s.entry, "correct horse battery")
@@ -91,7 +91,7 @@ func TestCreateScreen_MatchingPassphraseCreatesAndClearsEntries(t *testing.T) {
 	test.NewTempApp(t)
 
 	var got string
-	s := NewCreateScreen("/tmp/vault", func(p string) { got = p }, nil, nil)
+	s := NewCreateScreen("/tmp/vault", func(p string) { got = p }, nil, nil, nil)
 	test.NewTempWindow(t, s.Content())
 
 	test.Type(s.entry, "correct horse battery")
@@ -240,7 +240,7 @@ func TestApp_OpenExistingIsNotOfferedWhenTheLocationIsFromTheEnvironment(t *test
 
 func TestCreateScreen_BusyDisablesOpen(t *testing.T) {
 	test.NewTempApp(t)
-	s := NewCreateScreen("/tmp/vault", func(string) {}, func() {}, func() {})
+	s := NewCreateScreen("/tmp/vault", func(string) {}, func() {}, func() {}, nil)
 
 	s.SetBusy(true)
 	if !s.openBtn.Disabled() {

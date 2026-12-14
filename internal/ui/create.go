@@ -50,6 +50,7 @@ type CreateScreen struct {
 	serverBtn  *widget.Button // nil when choosing a server isn't offered
 	progress   *widget.ProgressBarInfinite
 	errorLabel *widget.Label
+	recent     *widget.Select // nil when there are no recent vaults offered
 	content    *fyne.Container
 }
 
@@ -58,9 +59,10 @@ type CreateScreen struct {
 // If onOpen is not nil, an "Open Existing Vault…" button calls it, so a vault
 // kept in another folder can be found again (for example after the saved
 // location was lost). If onServer is not nil, a "Use a Vault on a Server…"
-// button calls it.
-func NewCreateScreen(vaultDir string, onCreate func(passphrase string), onOpen, onServer func()) *CreateScreen {
-	s := &CreateScreen{onCreate: onCreate}
+// button calls it. If recent is not nil, it is shown with them, to open
+// one of the recent vaults.
+func NewCreateScreen(vaultDir string, onCreate func(passphrase string), onOpen, onServer func(), recent *widget.Select) *CreateScreen {
+	s := &CreateScreen{onCreate: onCreate, recent: recent}
 
 	s.entry = widget.NewPasswordEntry()
 	s.entry.SetPlaceHolder("New passphrase")
@@ -98,10 +100,13 @@ func NewCreateScreen(vaultDir string, onCreate func(passphrase string), onOpen, 
 		s.progress,
 		s.createBtn,
 	}
-	if onOpen != nil || onServer != nil {
+	if onOpen != nil || onServer != nil || recent != nil {
 		hint := caption("Already have a vault in another folder or on a server?")
 		hint.Alignment = fyne.TextAlignCenter
 		objects = append(objects, widget.NewSeparator(), hint)
+	}
+	if recent != nil {
+		objects = append(objects, recent)
 	}
 	if onOpen != nil {
 		s.openBtn = widget.NewButtonWithIcon("Open Existing Vault…", theme.FolderOpenIcon(), onOpen)
@@ -154,6 +159,9 @@ func (s *CreateScreen) SetBusy(busy bool) {
 				b.Disable()
 			}
 		}
+		if s.recent != nil {
+			s.recent.Disable()
+		}
 		s.progress.Show()
 		s.progress.Start()
 		return
@@ -167,5 +175,8 @@ func (s *CreateScreen) SetBusy(busy bool) {
 		if b != nil {
 			b.Enable()
 		}
+	}
+	if s.recent != nil {
+		s.recent.Enable()
 	}
 }

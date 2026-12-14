@@ -17,16 +17,19 @@ type UnlockScreen struct {
 	unlockBtn  *widget.Button
 	progress   *widget.ProgressBarInfinite
 	errorLabel *widget.Label
+	picker     *vaultPicker // nil when the location is fixed
 	content    *fyne.Container
 }
 
 // NewUnlockScreen creates a passphrase entry screen for the vault at
 // location, which it names so a vault on a server is never mistaken for a
-// local one.
-func NewUnlockScreen(window fyne.Window, location string, onUnlock func(passphrase string)) *UnlockScreen {
+// local one. If picker is not nil, it is shown below, to open another
+// vault instead.
+func NewUnlockScreen(window fyne.Window, location string, onUnlock func(passphrase string), picker *vaultPicker) *UnlockScreen {
 	s := &UnlockScreen{
 		window:   window,
 		onUnlock: onUnlock,
+		picker:   picker,
 	}
 
 	s.entry = widget.NewPasswordEntry()
@@ -55,7 +58,7 @@ func NewUnlockScreen(window fyne.Window, location string, onUnlock func(passphra
 	where.Alignment = fyne.TextAlignCenter
 	where.Wrapping = fyne.TextWrapBreak
 
-	s.content = centeredCard(unlockCardWidth,
+	objects := []fyne.CanvasObject{
 		container.NewCenter(brandMark(72)),
 		title,
 		subtitle,
@@ -64,7 +67,11 @@ func NewUnlockScreen(window fyne.Window, location string, onUnlock func(passphra
 		s.errorLabel,
 		s.progress,
 		s.unlockBtn,
-	)
+	}
+	if picker != nil {
+		objects = append(objects, widget.NewSeparator(), picker.content)
+	}
+	s.content = centeredCard(unlockCardWidth, objects...)
 
 	return s
 }
@@ -100,6 +107,7 @@ func (s *UnlockScreen) SetBusy(busy bool) {
 	if busy {
 		s.entry.Disable()
 		s.unlockBtn.Disable()
+		s.picker.setBusy(true)
 		s.errorLabel.Hide()
 		s.progress.Show()
 		s.progress.Start()
@@ -109,4 +117,5 @@ func (s *UnlockScreen) SetBusy(busy bool) {
 	s.progress.Hide()
 	s.entry.Enable()
 	s.unlockBtn.Enable()
+	s.picker.setBusy(false)
 }

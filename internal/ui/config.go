@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"slices"
 	"strconv"
 	"time"
 
@@ -27,7 +28,9 @@ import (
 // move, a folder or server chosen on the create screen). CommitVault saves
 // it once a vault has been opened or created there, so a mistyped location
 // never sticks. Locations are compared by value, so the same place written
-// two ways (ssh:// or host:path) is the same location.
+// two ways (ssh:// or host:path) is the same location. CommitVault also
+// puts the location at the front of the recent vaults, which the start
+// screens offer (RecentVaults).
 //
 // Settings is used on the main goroutine only.
 type Settings struct {
@@ -83,7 +86,10 @@ const (
 	envLockTimeout  = "VLT_LOCK_TIMEOUT_MS"
 	envClipboardTTL = "VLT_CLIPBOARD_TTL_S"
 
-	prefVaultDir     = "vaultDir"
+	prefVaultDir = "vaultDir"
+	// prefRecentVaults lists the vaults opened most recently, the current
+	// one first (see RecentVaults).
+	prefRecentVaults = "recentVaults"
 	prefLockTimeout  = "lockTimeoutMs"
 	prefClipboardTTL = "clipboardTTLs"
 	prefCheckUpdates = "checkUpdates"
@@ -93,6 +99,10 @@ const (
 	// prefMigrated records that MigratePreferences has run.
 	prefMigrated = "migratedFrom010"
 )
+
+// maxRecentVaults is how many vaults other than the current one the start
+// screens offer; older ones fall off the list.
+const maxRecentVaults = 3
 
 // LoadSettings resolves each setting from, in order of precedence, an
 // environment variable, the value saved in prefs, and the default; changes
@@ -204,11 +214,72 @@ func (s *Settings) ProposeVault(loc store.Location) {
 // (XDG_DATA_HOME), which can differ between a terminal and the desktop's
 // app menu. A location set by VLT_VAULT_DIR is never saved.
 func (s *Settings) CommitVault() {
-	if _, fixed := s.SetByEnv(SettingVault); fixed || s.unusable != nil || s.vault == s.saved {
+	if _, fixed := s.SetByEnv(SettingVault); fixed || s.unusable != nil {
+		return
+	}
+	s.remember(s.vault)
+	if s.vault == s.saved {
 		return
 	}
 	s.prefs.SetString(prefVaultDir, s.vault.String())
 	s.saved = s.vault
+}
+
+// RecentVaults returns up to maxRecentVaults vaults opened before, most
+// recent first, other than the proposed location, for the start screens to
+// offer. A location proposed but never opened is not among them. There are
+// none while VLT_VAULT_DIR fixes the location.
+func (s *Settings) RecentVaults() []store.Location {
+	if _, fixed := s.SetByEnv(SettingVault); fixed {
+		return nil
+	}
+	var others []store.Location
+	for _, loc := range s.recent() {
+		if loc == s.vault {
+			continue
+		}
+		others = append(others, loc)
+		if len(others) == maxRecentVaults {
+			break
+		}
+	}
+	return others
+}
+
+// recent returns the saved list of recent vaults, skipping entries that no
+// longer parse and repeats. Before anything is on the list (a vault saved
+// by an earlier version), it is the saved location.
+func (s *Settings) recent() []store.Location {
+	texts := s.prefs.StringList(prefRecentVaults)
+	if len(texts) == 0 && s.saved != (store.Location{}) {
+		return []store.Location{s.saved}
+	}
+	var locs []store.Location
+	for _, text := range texts {
+		loc, err := store.ParseLocation(text)
+		if err != nil || slices.Contains(locs, loc) {
+			continue
+		}
+		locs = append(locs, loc)
+	}
+	return locs
+}
+
+// remember puts loc at the front of the recent vaults, keeping the current
+// vault and maxRecentVaults others.
+func (s *Settings) remember(loc store.Location) {
+	texts := []string{loc.String()}
+	for _, other := range s.recent() {
+		if len(texts) > maxRecentVaults {
+			break
+		}
+		if other != loc {
+			texts = append(texts, other.String())
+		}
+	}
+	if !slices.Equal(texts, s.prefs.StringList(prefRecentVaults)) {
+		s.prefs.SetStringList(prefRecentVaults, texts)
+	}
 }
 
 // LockTimeout returns the auto-lock timeout; 0 disables auto-lock.
