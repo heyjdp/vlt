@@ -5,6 +5,8 @@ All notable changes to vlt are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-14
+
 ### Security
 - Built with the go1.27.5 toolchain, which fixes four vulnerabilities in the Go standard library that vlt's code can reach: three in `net/http` (GO-2026-7049, GO-2026-7051 and GO-2026-7052, used by the update check) and one in `encoding/json` (GO-2026-7038). `golang.org/x/net` is updated to v0.64.0, which fixes GO-2026-7051 and GO-2026-7052 there too, with the `golang.org/x` modules it needs (`crypto`, `sys`, `term`, `text`).
 - `github.com/pkg/sftp` is updated to v1.13.13, which fixes GO-2026-7077. vlt doesn't call the affected code.
