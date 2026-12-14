@@ -16,6 +16,8 @@ For a vault on a server, `Exists` and `Open` each connect over the system ssh; t
 
 The create screen also offers *Use a Vault on a Server…* and *Open Existing Vault…* (unless `VLT_VAULT_DIR` sets the location). A server location is used as entered: its unlock screen if a vault is there, otherwise the create screen for it. For *Open Existing Vault…*, the opener checks the chosen folder with `store.Exists` in the background (`CheckFolder`). A folder without a vault is refused with an error. Otherwise the app switches to that folder and shows its unlock screen, and the location is saved only after the vault unlocks.
 
+The unlock screen and the error screen can open another vault, unless `VLT_VAULT_DIR` sets the location (`vaultPicker`, `internal/ui/vaultpicker.go`, [[F55 Open another vault from the start screens]]): a box for a folder or `user@host:/path` (empty, "Open another vault", on the unlock screen; "Vault location", holding the location that failed, on the error screen, so a server whose address changed is corrected there), a folder button that fills it, *Open*, and the recent vaults. The create screen lists the recent vaults beside its two buttons. A location chosen any of these ways is proposed (`App.useVault`) and goes through `Look` like the saved one: its unlock screen, the create screen for it, or the error screen. `CommitVault`, after an unlock or create, saves it and puts it first among the recent vaults; the start screens offer the last three others.
+
 ```mermaid
 sequenceDiagram
     autonumber

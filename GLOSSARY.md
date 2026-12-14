@@ -77,3 +77,11 @@ _Avoid_: mutex; "lock" on its own in user-facing text
 **Waiting vault**:
 A vault opened with the passphrase but not yet shown, while the person decides whether to go on although it is open elsewhere; no session has started.
 _Avoid_: pending store (in user-facing text)
+
+**Vault location**:
+Where a vault is: a folder on this computer, or a folder on a server. A location chosen is only tried until a vault there is unlocked or created; then it is remembered, and vlt starts there next time.
+_Avoid_: vault path (a location may be on a server)
+
+**Recent vaults**:
+The last few vault locations where a vault was unlocked or created, other than the current one, offered on the start screens so a person can go back to one without typing it.
+_Avoid_: history, favourites, bookmarks

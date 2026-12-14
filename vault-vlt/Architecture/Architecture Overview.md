@@ -47,7 +47,7 @@ graph TD
 | `internal/store` | `Secret` JSON envelope, slugs and groups, which files are secrets (the layout walker; `SecretID`, `GroupID`), CRUD, vault create/open/change-passphrase, migration to format 3 (from format 1, and the format-2 key upgrade, with a key copy that undoes an older copy's write), atomic writes, copy; storage on local disk or an SSH server; the vault's lock file, held from `Open` to `Close` | `secret.go`, `layout.go`, `store.go`, `vault.go`, `migrate.go`, `atomic.go`, `fs.go`, `location.go`, `sshfs.go`, `lock.go` |
 | `internal/totp` | One-time codes (RFC 6238) from a record's base32 secret or `otpauth://` link; standard library only | `totp.go` |
 | `internal/update` | Ask GitHub for the latest release (one HTTPS GET, read only) and compare it with this build's `git describe` version | `update.go` |
-| `internal/ui` | Opening a vault (location → unlock or create → session, holding the Waiting vault until the person answers), vault session (open store, auto-lock), screens, the main view (list, detail panel and file import/export, wired together for one session and wiped in one step on lock), background runner, operations with feedback (progress, one re-entry policy, confirmations, file choosers behind the `picker` seam), clipboard TTL, file import/export, error wording (every error shown in plain words, without package prefixes), a settings module (each setting's env rule, clamping and saving to Fyne preferences; the vault location proposed, then committed after an unlock), theme and shared styling | `app.go`, `mainview.go`, `opener.go`, `session.go`, `runner.go`, `operations.go`, `picker.go`, `errmsg.go`, `activity.go`, `clipboard.go`, `config.go`, `create.go`, `unlock.go`, `detail.go`, `list.go`, `fileops.go`, `settings.go`, `style.go`, `theme.go`, `about.go`, `updates.go`, `totp.go`, `icon.png` |
+| `internal/ui` | Opening a vault (location → unlock or create → session, holding the Waiting vault until the person answers), vault session (open store, auto-lock), screens, the main view (list, detail panel and file import/export, wired together for one session and wiped in one step on lock), background runner, operations with feedback (progress, one re-entry policy, confirmations, file choosers behind the `picker` seam), clipboard TTL, file import/export, error wording (every error shown in plain words, without package prefixes), a settings module (each setting's env rule, clamping and saving to Fyne preferences; the vault location proposed, then committed after an unlock, and the recent vaults), another vault from the unlock and error screens (a location box and the recent vaults), theme and shared styling | `app.go`, `mainview.go`, `opener.go`, `session.go`, `runner.go`, `operations.go`, `picker.go`, `errmsg.go`, `activity.go`, `clipboard.go`, `config.go`, `create.go`, `unlock.go`, `vaultpicker.go`, `detail.go`, `list.go`, `fileops.go`, `settings.go`, `style.go`, `theme.go`, `about.go`, `updates.go`, `totp.go`, `icon.png` |
 | `internal/testutil` | Test identities and secret builders | `fixtures.go` |
 
 ## Lock state machine
@@ -59,6 +59,9 @@ stateDiagram-v2
     Creating --> Creating: mismatch / too short
     Creating --> Creating: Open Existing Vault… on a folder without a vault
     Creating --> Locked: Open Existing Vault… on a folder with a vault
+    Creating --> Locked: a recent vault chosen, vault there
+    Locked --> Locked: another vault chosen (location box or recent vaults), vault there
+    Locked --> Creating: another vault chosen, no vault there
     Creating --> Unlocked: confirmed, vault created
     Locked --> Unlocking: passphrase submitted
     Unlocking --> Locked: wrong passphrase / I/O error

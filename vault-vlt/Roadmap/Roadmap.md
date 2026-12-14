@@ -9,7 +9,7 @@ source: "[[2026-10-27 Code Review]]"
 
 # Roadmap
 
-The fix plan from the [[2026-10-27 Code Review]], in five phases, plus a sixth release phase, a seventh for vaults on a server, an eighth for updates and TOTP, a ninth for architecture, later phases for audits and deepening, and a fifteenth for the post-quantum vault key. Earlier phases unblock or de-risk later ones. Each fix is its own note in `Roadmap/Fixes/`, and its `status` property drives the tracker below.
+The fix plan from the [[2026-10-27 Code Review]], in five phases, plus a sixth release phase, a seventh for vaults on a server, an eighth for updates and TOTP, a ninth for architecture, later phases for audits and deepening, a fifteenth for the post-quantum vault key, and a sixteenth for opening another vault from the start screens. Earlier phases unblock or de-risk later ones. Each fix is its own note in `Roadmap/Fixes/`, and its `status` property drives the tracker below.
 
 > [!important] Why storage goes first
 > [[F01 Scrypt-wrapped identity]] changes the on-disk format. Doing it before anyone has real vaults avoids writing a migration under pressure, and it removes the root cause of two critical findings.
@@ -189,6 +189,10 @@ Added 2026-11-12, from the fourth architecture review, which found the productio
 Added 2026-12-02, after age's post-quantum notice. Goal: secrets encrypted to a post-quantum vault key, and older vaults upgraded on unlock ([[ADR-003 Post-quantum vault key]]). Built on the branch `feat/pq-vault-key` for 0.4.0 and merged into `main` on 2026-12-03.
 - [[F54 Post-quantum vault key]]
 
+### Phase 16: Another vault from the start screens
+Added 2026-12-14, after the user's server changed address by DHCP and the error screen had nowhere to type the new one. Goal: the unlock and error screens take another location (the error screen's box holding the one that failed, to correct), and every start screen lists the recent vaults. Built on the branch `feat/recent-vaults`, which also carries the go1.27.5 toolchain update (from `fix/go1.27.5`). ==Not merged==: held for the user's testing.
+- [[F55 Open another vault from the start screens]]
+
 ## Tracker
 
 ![[Roadmap.base]]
@@ -223,3 +227,6 @@ Each fix note's `status` property is one of `todo`, `in-progress`, or `done`. Th
 > [!success] Phase 14 is done (2026-11-12)
 > [[F53 App test rig]] went through independent code, documentation and tooling verification and was merged into `main`. One rig (`newAppRig`) now builds every App in the ui tests, through one `AppDeps` struct, so App's fields are known to the rig rather than to each test; the same 290 tests pass, several with stronger assertions.
 > Verification found, and fixed before the merge: `AppDeps` without its required fields compiled and then panicked (`NewApp` now returns an error naming them, and a nil logger means the default), `NewApp`'s fallback to the system browser ran in no test, rig options that contradict each other were silently ignored, and the documentation said `NewApp` filled in more than it does.
+
+> [!warning] Phase 16 is held for testing (2026-12-14)
+> [[F55 Open another vault from the start screens]] is built on `feat/recent-vaults` with its tests and documentation; the independent code and tests reviews are under way. The branch is not merged into `main` until the user has tested a build.
