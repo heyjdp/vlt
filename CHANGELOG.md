@@ -5,6 +5,9 @@ All notable changes to vlt are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- Built with age 1.4.0 (was 1.3.2) and Fyne 2.8.4 (was 2.8.3). age 1.4.0 deprecates making X25519 keys; vlt has made post-quantum vault keys since 0.4.0 and still reads vaults made with X25519 keys.
+
 ## [0.4.2] - 2026-12-14
 
 ### Security

@@ -13,7 +13,7 @@ import (
 // x25519 returns a new X25519 vault key, zeroed when the test ends.
 func x25519(t *testing.T) *crypto.Identity {
 	t.Helper()
-	x, err := age.GenerateX25519Identity()
+	x, err := age.GenerateX25519Identity() //nolint:staticcheck // vlt still reads vaults made with X25519 keys, so tests make them
 	if err != nil {
 		t.Fatal(err)
 	}
