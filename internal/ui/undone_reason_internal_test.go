@@ -9,8 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
-
 	"github.com/heyjdp/vlt/internal/crypto"
 	"github.com/heyjdp/vlt/internal/store"
 )
@@ -19,15 +17,7 @@ import (
 // older copies write vlt.age.
 func x25519Key(t *testing.T, passphrase string) []byte {
 	t.Helper()
-	x, err := age.GenerateX25519Identity()
-	if err != nil {
-		t.Fatal(err)
-	}
-	id, err := crypto.ParseIdentity([]byte(x.String()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer id.Zero()
+	id := x25519(t)
 	wrapped, err := crypto.WrapIdentity(passphrase, id, 10)
 	if err != nil {
 		t.Fatal(err)

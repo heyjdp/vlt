@@ -29,7 +29,7 @@ func TestWrapTo_ZeroDuringTheKeyDerivationIsPromptAndTheWrapFails(t *testing.T) 
 		t.Fatal(err)
 	}
 	defer id.Zero()
-	x, err := age.GenerateX25519Identity()
+	x, err := age.GenerateHybridIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}

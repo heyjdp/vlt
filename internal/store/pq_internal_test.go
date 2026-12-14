@@ -17,7 +17,7 @@ import (
 // legacyVaultKey returns an X25519 vault key, as vlt 0.1 to 0.3 made.
 func legacyVaultKey(t *testing.T) *crypto.Identity {
 	t.Helper()
-	x, err := age.GenerateX25519Identity()
+	x, err := age.GenerateX25519Identity() //nolint:staticcheck // vlt still reads vaults made with X25519 keys, so tests make them
 	if err != nil {
 		t.Fatal(err)
 	}

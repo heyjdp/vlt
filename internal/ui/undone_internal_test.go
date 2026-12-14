@@ -5,8 +5,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"filippo.io/age"
-
 	"github.com/heyjdp/vlt/internal/crypto"
 )
 
@@ -20,15 +18,7 @@ func undoneVault(t *testing.T) string {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	x, err := age.GenerateX25519Identity()
-	if err != nil {
-		t.Fatal(err)
-	}
-	oldKey, err := crypto.ParseIdentity([]byte(x.String()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(oldKey.Zero)
+	oldKey := x25519(t)
 	newKey, err := crypto.GenerateIdentity()
 	if err != nil {
 		t.Fatal(err)

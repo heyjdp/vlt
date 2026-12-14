@@ -42,7 +42,7 @@ func TestGenerateIdentity_ReturnsAPostQuantumKey(t *testing.T) {
 // legacyKey returns an X25519 secret key, as vlt 0.1 to 0.3 generated.
 func legacyKey(t *testing.T) *age.X25519Identity {
 	t.Helper()
-	x, err := age.GenerateX25519Identity()
+	x, err := age.GenerateX25519Identity() //nolint:staticcheck // vlt still reads vaults made with X25519 keys, so tests make them
 	if err != nil {
 		t.Fatal(err)
 	}
