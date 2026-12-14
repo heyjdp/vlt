@@ -435,8 +435,7 @@ func (r *appRig) recentOffered() []string {
 	for _, item := range items {
 		names = append(names, findType[*canvas.Text](item).Text)
 	}
-	r.window.Canvas().Overlays().Top().Hide()
-	r.window.Canvas().Overlays().Remove(r.window.Canvas().Overlays().Top())
+	findType[*widget.PopUpMenu](r.window.Canvas().Overlays().Top()).Hide()
 	return names
 }
 
@@ -484,13 +483,19 @@ func (r *appRig) screenInputs() ([]fyne.Disableable, *widget.ProgressBarInfinite
 
 // containedInputs returns the inputs in obj's tree of containers. Like
 // containedEntries it does not look inside widgets, so an entry's own
-// buttons (a password entry's reveal) are part of the entry.
+// buttons (a password entry's reveal) are part of the entry; a
+// drop-down's arrow, which opens a menu of its own, is listed too.
 func containedInputs(obj fyne.CanvasObject) []fyne.Disableable {
 	var inputs []fyne.Disableable
 	switch w := obj.(type) {
 	case *fyne.Container:
 		for _, child := range w.Objects {
 			inputs = append(inputs, containedInputs(child)...)
+		}
+	case *widget.SelectEntry:
+		inputs = append(inputs, w)
+		if arrow, ok := w.ActionItem.(fyne.Disableable); ok {
+			inputs = append(inputs, arrow)
 		}
 	case fyne.Disableable:
 		inputs = append(inputs, w)

@@ -3,6 +3,7 @@ package ui
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 
@@ -146,6 +147,7 @@ func TestApp_ABadLocationIsRefusedWithTheReason(t *testing.T) {
 		{"no folder on the server", "nas:", "Invalid vault location: \"nas:\" names no folder on the server"},
 		{"empty", "   ", "Enter a folder, or user@host:/path on an SSH server"},
 		{"relative folder", "vault", "Enter the folder's full path, such as ~/vault"},
+		{"another user's home", "~bob/vault", "Enter the folder's full path, such as ~/vault"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newAppRig(t)
@@ -167,7 +169,6 @@ func TestApp_ABadLocationIsRefusedWithTheReason(t *testing.T) {
 // create screen's own Open Existing Vault… browses, so its box has no
 // folder button. None does while VLT_VAULT_DIR fixes the location.
 func TestApp_EveryStartScreenOffersAnotherVault(t *testing.T) {
-	fakeSSH(t)
 	recent := withSettings(withRecentVaults("/elsewhere"))
 	for _, tc := range []struct {
 		name   string
@@ -179,6 +180,9 @@ func TestApp_EveryStartScreenOffersAnotherVault(t *testing.T) {
 		{"error", []rigOption{atLocation("nas:/srv/vault"), recent}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.name == "error" {
+				fakeSSH(t) // an unreachable server; skips on Windows
+			}
 			r := newAppRig(t, tc.opts...)
 			p := r.picker()
 			if p.recent == nil {
@@ -207,9 +211,20 @@ func TestApp_TheLocationBoxWaitsForAnUnlockOrCreate(t *testing.T) {
 		name string
 		opts []rigOption
 		act  func(r *appRig)
+		// after checks the screen once the work is done.
+		after func(t *testing.T, r *appRig)
 	}{
-		{"unlock", nil, func(r *appRig) { r.unlockWith("wrong passphrase") }},
-		{"create", []rigOption{withoutVault()}, func(r *appRig) { r.createConfirming(testPassphrase) }},
+		{"unlock", nil, func(r *appRig) { r.unlockWith("wrong passphrase") }, func(t *testing.T, r *appRig) {
+			if !r.usable() {
+				t.Fatal("after a wrong passphrase, every input should be enabled again")
+			}
+		}},
+		{"create", []rigOption{withoutVault()}, func(r *appRig) { r.createConfirming(testPassphrase) }, func(t *testing.T, r *appRig) {
+			if r.shownScreen() != screenMain {
+				t.Fatalf("expected the new vault's main view, got %v", r.shownScreen())
+			}
+			r.lock()
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newAppRig(t, append(tc.opts, withQueuedRunner(), withSettings(withRecentVaults("/elsewhere")))...)
@@ -221,12 +236,7 @@ func TestApp_TheLocationBoxWaitsForAnUnlockOrCreate(t *testing.T) {
 				t.Fatal("every input, the location box among them, should be disabled while busy")
 			}
 			r.flush()
-			if tc.name == "unlock" && !r.usable() {
-				t.Fatal("after a wrong passphrase, every input should be enabled again")
-			}
-			if tc.name == "create" {
-				r.lock()
-			}
+			tc.after(t, r)
 		})
 	}
 }
@@ -242,5 +252,70 @@ func TestApp_AMissingFolderShowsTheCreateScreen(t *testing.T) {
 	}
 	if _, err := os.Stat(missing); err == nil {
 		t.Fatal("nothing should be created before a passphrase is confirmed")
+	}
+}
+
+// ~ alone is the home folder, and ~\vault is in it on Windows, where \
+// separates folders.
+func TestApp_TildeAloneIsTheHomeFolder(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	r := newAppRig(t)
+
+	r.openTyped("~")
+	if r.settings.Vault() != localAt(home) {
+		t.Fatalf("location = %v, want %s", r.settings.Vault(), home)
+	}
+	if runtime.GOOS == "windows" {
+		r.openTyped(`~\vault`)
+		if want := localAt(filepath.Join(home, "vault")); r.settings.Vault() != want {
+			t.Fatalf("location = %v, want %v", r.settings.Vault(), want)
+		}
+	}
+}
+
+// Without a home folder, ~ can't be used, and the screen says why.
+func TestApp_TildeWithoutAHomeFolderIsRefused(t *testing.T) {
+	if runtime.GOOS == "windows" || runtime.GOOS == "plan9" {
+		t.Skip("os.UserHomeDir reads HOME only on Unix")
+	}
+	r := newAppRig(t)
+	before := r.settings.Vault()
+	t.Setenv("HOME", "")
+
+	r.openTyped("~/vault")
+
+	if !visibleText(r.window.Content(), "Couldn't find your home folder") || r.settings.Vault() != before {
+		t.Fatalf("expected the reason and no change; location %v", r.settings.Vault())
+	}
+}
+
+// A server location is left as typed: a path relative to the server's
+// home folder is the server's to resolve, not a local path to refuse.
+func TestApp_AServerPathIsNotCheckedAsALocalOne(t *testing.T) {
+	fakeSSH(t)
+	r := newAppRig(t)
+
+	r.openTyped("nas:vault")
+
+	if got := r.settings.Vault(); !got.IsRemote() || got != location(t, "nas:vault") {
+		t.Fatalf("location = %v, want the server location nas:vault", got)
+	}
+}
+
+// The box is labelled for what it holds: another vault to open, or on the
+// error screen the location to correct.
+func TestApp_TheLocationBoxIsLabelledForWhatItHolds(t *testing.T) {
+	r := newAppRig(t)
+	if !visibleText(r.window.Content(), "Open another vault") || visibleText(r.window.Content(), "Vault location") {
+		t.Fatal("the unlock screen's box should be labelled Open another vault")
+	}
+
+	fakeSSH(t)
+	r.openTyped("nas:/srv/vault")
+	if r.shownScreen() != screenVaultError || !visibleText(r.window.Content(), "Vault location") ||
+		visibleText(r.window.Content(), "Open another vault") {
+		t.Fatal("the error screen's box should be labelled Vault location")
 	}
 }
