@@ -8,7 +8,9 @@ import (
 	"testing"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/test"
+	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
 	"github.com/heyjdp/vlt/internal/store"
@@ -373,34 +375,127 @@ func (r *appRig) passphraseLeft() string {
 	}
 }
 
-// screenInputs are the unlock or create screen's inputs and its progress
-// bar.
+// pickerOnScreen is the start screen's way to open another vault, as
+// found on screen.
+type pickerOnScreen struct {
+	entry  *widget.Entry
+	recent *widget.SelectEntry // nil without recent vaults
+	open   *widget.Button
+	browse *widget.Button // nil when not offered
+}
+
+// picker finds the location box and its buttons on the screen shown,
+// failing the test if there is none.
+func (r *appRig) picker() pickerOnScreen {
+	r.t.Helper()
+	content := r.window.Content()
+	var p pickerOnScreen
+	if findShown(content, func(o fyne.CanvasObject) bool {
+		switch e := o.(type) {
+		case *widget.SelectEntry:
+			if e.PlaceHolder == pickerPlaceholder {
+				p.recent, p.entry = e, &e.Entry
+				return true
+			}
+		case *widget.Entry:
+			if e.PlaceHolder == pickerPlaceholder {
+				p.entry = e
+				return true
+			}
+		}
+		return false
+	}) == nil {
+		r.t.Fatalf("the %v screen shows no location box", r.shownScreen())
+	}
+	if p.open = shownButton(content, "Open"); p.open == nil {
+		r.t.Fatal("the location box has no Open button")
+	}
+	p.browse, _ = findShown(content, func(o fyne.CanvasObject) bool {
+		b, ok := o.(*widget.Button)
+		return ok && b.Text == "" && b.Icon != nil && b.Icon.Name() == theme.FolderOpenIcon().Name()
+	}).(*widget.Button)
+	return p
+}
+
+// openTyped types text over the location box and taps Open.
+func (r *appRig) openTyped(text string) {
+	r.t.Helper()
+	p := r.picker()
+	p.entry.SetText("")
+	test.Type(p.entry, text)
+	test.Tap(p.open)
+}
+
+// recentOffered opens the location box's drop-down and returns the
+// recent vaults it lists, closing it again.
+func (r *appRig) recentOffered() []string {
+	r.t.Helper()
+	items := r.openDropDown()
+	var names []string
+	for _, item := range items {
+		names = append(names, findType[*canvas.Text](item).Text)
+	}
+	r.window.Canvas().Overlays().Top().Hide()
+	r.window.Canvas().Overlays().Remove(r.window.Canvas().Overlays().Top())
+	return names
+}
+
+// chooseRecent chooses the recent vault at index i from the drop-down.
+func (r *appRig) chooseRecent(i int) {
+	r.t.Helper()
+	items := r.openDropDown()
+	if i >= len(items) {
+		r.t.Fatalf("the drop-down lists %d vaults, not %d", len(items), i+1)
+	}
+	test.Tap(items[i].(fyne.Tappable))
+}
+
+// openDropDown taps the location box's drop-down and returns its items.
+func (r *appRig) openDropDown() []fyne.CanvasObject {
+	r.t.Helper()
+	p := r.picker()
+	if p.recent == nil {
+		r.t.Fatal("the location box has no drop-down of recent vaults")
+	}
+	test.Tap(p.recent.ActionItem.(*widget.Button))
+	menu := findType[*widget.PopUpMenu](r.window.Canvas().Overlays().Top())
+	if menu == nil {
+		r.t.Fatal("the drop-down didn't open")
+	}
+	return menu.Items
+}
+
+// screenInputs are every input on the unlock or create screen, found in
+// its content rather than listed by its code, and its progress bar.
 func (r *appRig) screenInputs() ([]fyne.Disableable, *widget.ProgressBarInfinite) {
 	r.t.Helper()
 	switch r.shownScreen() {
 	case screenUnlock:
 		s := r.app.unlockScreen
-		inputs := []fyne.Disableable{s.entry, s.unlockBtn}
-		if s.picker != nil {
-			inputs = append(inputs, s.picker.inputs()...)
-		}
-		return inputs, s.progress
+		return containedInputs(s.Content()), s.progress
 	case screenCreate:
 		s := r.app.createScreen
-		inputs := []fyne.Disableable{s.entry, s.confirm, s.createBtn}
-		for _, b := range []*widget.Button{s.openBtn, s.serverBtn} {
-			if b != nil {
-				inputs = append(inputs, b)
-			}
-		}
-		if s.recent != nil {
-			inputs = append(inputs, s.recent)
-		}
-		return inputs, s.progress
+		return containedInputs(s.Content()), s.progress
 	default:
 		r.t.Fatalf("no unlock or create screen, the app shows the %v screen", r.shownScreen())
 		return nil, nil
 	}
+}
+
+// containedInputs returns the inputs in obj's tree of containers. Like
+// containedEntries it does not look inside widgets, so an entry's own
+// buttons (a password entry's reveal) are part of the entry.
+func containedInputs(obj fyne.CanvasObject) []fyne.Disableable {
+	var inputs []fyne.Disableable
+	switch w := obj.(type) {
+	case *fyne.Container:
+		for _, child := range w.Objects {
+			inputs = append(inputs, containedInputs(child)...)
+		}
+	case fyne.Disableable:
+		inputs = append(inputs, w)
+	}
+	return inputs
 }
 
 // busy reports whether the unlock or create screen shows progress with

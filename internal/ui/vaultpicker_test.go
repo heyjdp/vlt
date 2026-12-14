@@ -1,7 +1,9 @@
 package ui
 
 import (
+	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"fyne.io/fyne/v2"
@@ -10,34 +12,9 @@ import (
 	"fyne.io/fyne/v2/widget"
 )
 
-// withRecentVaults saves texts as the recent vaults, most recent first.
-func withRecentVaults(texts ...string) func(*Settings) {
-	return func(s *Settings) { s.prefs.SetStringList(prefRecentVaults, texts) }
-}
-
-// picker is the vault picker on the screen shown, failing the test if
-// there is none.
-func (r *appRig) picker() *vaultPicker {
-	r.t.Helper()
-	p := r.app.picker
-	if p == nil {
-		r.t.Fatalf("the %v screen offers no other vault", r.shownScreen())
-	}
-	return p
-}
-
-// openTyped types text over the picker's location and opens it.
-func (r *appRig) openTyped(text string) {
-	r.t.Helper()
-	p := r.picker()
-	p.entry.SetText("")
-	test.Type(p.entry, text)
-	test.Tap(p.openBtn)
-}
-
 // The case that asked for it: the server moved to another address. The
-// error screen shows the location, to correct and open.
-func TestApp_AServerThatMovedCanBeCorrectedOnTheErrorScreen(t *testing.T) {
+// error screen's box holds the location, to correct and open.
+func TestApp_AServerThatMovedIsCorrectedOnTheErrorScreen(t *testing.T) {
 	fakeSSH(t)
 	r := newAppRig(t, atLocation("me@10.20.20.101:/srv/vault"))
 	if r.shownScreen() != screenVaultError {
@@ -53,50 +30,80 @@ func TestApp_AServerThatMovedCanBeCorrectedOnTheErrorScreen(t *testing.T) {
 		t.Fatalf("location = %q", got)
 	}
 	if r.shownScreen() != screenVaultError || r.picker().entry.Text != "me@10.20.20.109:/srv/vault" {
-		t.Fatal("the fake ssh can't reach the new address either; its error screen should show it")
+		t.Fatalf("expected the error screen for the new address (the fake ssh reaches nothing), got %v", r.shownScreen())
+	}
+	// Nothing opened there, so nothing is remembered.
+	if saved := r.prefs().StringList(prefRecentVaults); len(saved) != 0 {
+		t.Fatalf("recent vaults saved %v; a location is remembered only once a vault opens there", saved)
 	}
 }
 
-// A recent vault is opened by choosing it, and once that is unlocked, the
-// vault left is first among the recent ones.
-func TestApp_ChoosingARecentVaultShowsItsUnlockScreen(t *testing.T) {
+// Enter in the box opens it, as Open does.
+func TestApp_EnterInTheLocationBoxOpensIt(t *testing.T) {
+	r := newAppRig(t)
+	folder := t.TempDir()
+	p := r.picker()
+	test.Type(p.entry, folder)
+
+	p.entry.TypedKey(&fyne.KeyEvent{Name: fyne.KeyReturn})
+
+	if r.settings.Vault() != localAt(folder) || r.shownScreen() != screenCreate {
+		t.Fatalf("expected the create screen for %s, got %v at %v", folder, r.shownScreen(), r.settings.Vault())
+	}
+}
+
+// The drop-down lists the recent vaults, the most recent first. Choosing
+// one only fills the box; Open opens it. Once it is unlocked, the vault
+// left is first in the list.
+func TestApp_ARecentVaultIsChosenThenOpened(t *testing.T) {
 	other := filepath.Join(t.TempDir(), "other")
 	newVaultWith(t, other)
-	r := newAppRig(t, withSettings(withRecentVaults(other, "me@nas:/srv/vault")))
+	r := newAppRig(t, withSettings(withRecentVaults("me@nas:/srv/vault", other)))
 	first := r.settings.Vault()
 	r.unlock()
 	r.lock()
 
-	recent := r.picker().recent
-	if recent == nil || len(recent.Options) != 2 {
-		t.Fatalf("expected two recent vaults, got %v", recent)
+	if got, want := r.recentOffered(), []string{"me@nas:/srv/vault", other}; !slices.Equal(got, want) {
+		t.Fatalf("the drop-down lists %v, want %v", got, want)
 	}
-	recent.SetSelectedIndex(0)
-
+	r.chooseRecent(1)
+	if r.picker().entry.Text != other || r.settings.Vault() != first {
+		t.Fatalf("choosing should only fill the box: box %q, location %v", r.picker().entry.Text, r.settings.Vault())
+	}
+	test.Tap(r.picker().open)
 	if r.settings.Vault() != localAt(other) || r.shownScreen() != screenUnlock {
-		t.Fatalf("expected the unlock screen for %s, location %v, screen %v", other, r.settings.Vault(), r.shownScreen())
+		t.Fatalf("expected the unlock screen for %s, got %v at %v", other, r.shownScreen(), r.settings.Vault())
 	}
+
 	r.unlock()
 	r.lock()
-	if got := r.settings.RecentVaults(); len(got) == 0 || got[0] != first {
-		t.Fatalf("RecentVaults() = %v, want %v first", got, first)
+	if got := r.recentOffered(); len(got) == 0 || got[0] != first.String() {
+		t.Fatalf("the drop-down lists %v, want %v first", got, first)
 	}
 }
 
-// A new local folder can be typed or browsed to; a folder without a vault
-// shows the create screen, as a server location without one does.
-func TestApp_BrowsingFillsTheLocationToOpen(t *testing.T) {
+// Without recent vaults the box is a plain one, with no empty drop-down.
+func TestApp_NoDropDownWithoutRecentVaults(t *testing.T) {
+	r := newAppRig(t)
+	if p := r.picker(); p.recent != nil {
+		t.Fatal("there are no recent vaults; the box should have no drop-down")
+	}
+}
+
+// Browsing fills the box; Open opens it. A folder without a vault shows
+// the create screen, as a server location without one does.
+func TestApp_BrowsingFillsTheLocationBox(t *testing.T) {
 	r := newAppRig(t)
 	folder := t.TempDir()
 	uri, err := storage.ListerForURI(storage.NewFileURI(folder))
 	if err != nil {
 		t.Fatal(err)
 	}
-
 	if got := r.picker().entry.Text; got != "" {
-		t.Fatalf("the unlock screen names the vault; the box should be empty, holds %q", got)
+		t.Fatalf("the unlock screen names the vault; the box should start empty, holds %q", got)
 	}
-	test.Tap(r.picker().browseBtn)
+
+	test.Tap(r.picker().browse)
 	r.pick.answerFolder(t, uri, nil)
 	if got := r.picker().entry.Text; got != folder {
 		t.Fatalf("the location box holds %q, want %q", got, folder)
@@ -104,57 +111,88 @@ func TestApp_BrowsingFillsTheLocationToOpen(t *testing.T) {
 	if r.settings.Vault() == localAt(folder) {
 		t.Fatal("browsing must only fill the box; Open opens it")
 	}
-	test.Tap(r.picker().openBtn)
+	test.Tap(r.picker().open)
 
 	if r.settings.Vault() != localAt(folder) || r.shownScreen() != screenCreate {
 		t.Fatalf("expected the create screen for %s, got %v at %v", folder, r.shownScreen(), r.settings.Vault())
 	}
 }
 
-// A location that can't be used is refused with the reason, and nothing
-// changes.
-func TestApp_ABadLocationIsRefusedWithTheReason(t *testing.T) {
+// A folder typed with ~ is in the home folder, and the same folder typed
+// two ways is one location.
+func TestApp_ATypedFolderIsAFullCleanPath(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home) // os.UserHomeDir on Windows
 	r := newAppRig(t)
-	before := r.settings.Vault()
 
-	for text, want := range map[string]string{
-		"nas:": "Invalid vault location: \"nas:\" names no folder on the server",
-		"   ":  "Enter a folder, or user@host:/path on an SSH server",
-	} {
-		r.openTyped(text)
-		if l := r.picker().errorLabel; !l.Visible() || l.Text != want {
-			t.Errorf("%q: error %q (shown %v), want %q", text, l.Text, l.Visible(), want)
-		}
-		if r.settings.Vault() != before || r.shownScreen() != screenUnlock {
-			t.Fatalf("%q changed the location to %v", text, r.settings.Vault())
-		}
+	r.openTyped("~/vaults/./work/")
+
+	want := localAt(filepath.Join(home, "vaults", "work"))
+	if r.settings.Vault() != want {
+		t.Fatalf("location = %v, want %v", r.settings.Vault(), want)
+	}
+
+	r.openTyped(home + filepath.FromSlash("/vaults/./work//"))
+	if r.settings.Vault() != want {
+		t.Fatalf("location = %v, want %v", r.settings.Vault(), want)
 	}
 }
 
-// The unlock and error screens offer another vault, typed, browsed to or
-// recent, and the create screen the recent ones (its own buttons open a
-// folder or a server); none does while VLT_VAULT_DIR fixes the location.
+// A location that can't be used is refused with the reason, and nothing
+// changes.
+func TestApp_ABadLocationIsRefusedWithTheReason(t *testing.T) {
+	for _, tc := range []struct{ name, text, want string }{
+		{"no folder on the server", "nas:", "Invalid vault location: \"nas:\" names no folder on the server"},
+		{"empty", "   ", "Enter a folder, or user@host:/path on an SSH server"},
+		{"relative folder", "vault", "Enter the folder's full path, such as ~/vault"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newAppRig(t)
+			before := r.settings.Vault()
+
+			r.openTyped(tc.text)
+
+			if !visibleText(r.window.Content(), tc.want) {
+				t.Errorf("the screen should say %q", tc.want)
+			}
+			if r.settings.Vault() != before || r.shownScreen() != screenUnlock {
+				t.Fatalf("the location changed to %v", r.settings.Vault())
+			}
+		})
+	}
+}
+
+// Every start screen offers another vault, with its recent vaults; the
+// create screen's own Open Existing Vault… browses, so its box has no
+// folder button. None does while VLT_VAULT_DIR fixes the location.
 func TestApp_EveryStartScreenOffersAnotherVault(t *testing.T) {
 	fakeSSH(t)
 	recent := withSettings(withRecentVaults("/elsewhere"))
-	for name, opts := range map[string][]rigOption{
-		"unlock": {recent},
-		"create": {withoutVault(), recent},
-		"error":  {atLocation("nas:/srv/vault"), recent},
+	for _, tc := range []struct {
+		name   string
+		opts   []rigOption
+		browse bool
+	}{
+		{"unlock", []rigOption{recent}, true},
+		{"create", []rigOption{withoutVault(), recent}, false},
+		{"error", []rigOption{atLocation("nas:/srv/vault"), recent}, true},
 	} {
-		t.Run(name, func(t *testing.T) {
-			r := newAppRig(t, opts...)
-			if name == "create" {
-				if r.app.picker != nil || r.createScreen().recent == nil {
-					t.Fatal("the create screen should offer the recent vaults, and no second box")
-				}
-			} else if p := r.picker(); p.recent == nil || p.browseBtn == nil {
-				t.Fatalf("the %v screen should offer the recent vaults and Browse", r.shownScreen())
+		t.Run(tc.name, func(t *testing.T) {
+			r := newAppRig(t, tc.opts...)
+			p := r.picker()
+			if p.recent == nil {
+				t.Errorf("the %v screen should offer the recent vaults", r.shownScreen())
 			}
-			fixed := newAppRig(t, append(opts, withSettings(vaultFromEnv))...)
-			if fixed.app.picker != nil || findDeep(fixed.window.Content(), func(o fyne.CanvasObject) bool {
-				_, ok := o.(*widget.Select)
-				return ok
+			if (p.browse != nil) != tc.browse {
+				t.Errorf("the %v screen's folder button: shown %v, want %v", r.shownScreen(), p.browse != nil, tc.browse)
+			}
+
+			fixed := newAppRig(t, append(tc.opts, withSettings(vaultFromEnv))...)
+			if findShown(fixed.window.Content(), func(o fyne.CanvasObject) bool {
+				e, ok := o.(*widget.Entry)
+				s, sok := o.(*widget.SelectEntry)
+				return (ok && e.PlaceHolder == pickerPlaceholder) || (sok && s.PlaceHolder == pickerPlaceholder)
 			}) != nil {
 				t.Fatalf("VLT_VAULT_DIR fixes the location; the %v screen must not offer another", fixed.shownScreen())
 			}
@@ -162,15 +200,47 @@ func TestApp_EveryStartScreenOffersAnotherVault(t *testing.T) {
 	}
 }
 
-// Choosing a recent vault on the create screen shows that vault's screen.
-func TestApp_TheCreateScreenOpensARecentVault(t *testing.T) {
-	other := filepath.Join(t.TempDir(), "other")
-	newVaultWith(t, other)
-	r := newAppRig(t, withoutVault(), withSettings(withRecentVaults(other)))
+// While a vault is unlocked or created, the box and its buttons are
+// disabled with the rest of the screen, and enabled again after.
+func TestApp_TheLocationBoxWaitsForAnUnlockOrCreate(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		opts []rigOption
+		act  func(r *appRig)
+	}{
+		{"unlock", nil, func(r *appRig) { r.unlockWith("wrong passphrase") }},
+		{"create", []rigOption{withoutVault()}, func(r *appRig) { r.createConfirming(testPassphrase) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newAppRig(t, append(tc.opts, withQueuedRunner(), withSettings(withRecentVaults("/elsewhere")))...)
+			if !r.usable() {
+				t.Fatal("the screen should start usable")
+			}
+			tc.act(r)
+			if !r.busy() {
+				t.Fatal("every input, the location box among them, should be disabled while busy")
+			}
+			r.flush()
+			if tc.name == "unlock" && !r.usable() {
+				t.Fatal("after a wrong passphrase, every input should be enabled again")
+			}
+			if tc.name == "create" {
+				r.lock()
+			}
+		})
+	}
+}
 
-	r.createScreen().recent.SetSelectedIndex(0)
-
-	if r.settings.Vault() != localAt(other) || r.shownScreen() != screenUnlock {
-		t.Fatalf("expected the unlock screen for %s, got %v at %v", other, r.shownScreen(), r.settings.Vault())
+// The folder in the box doesn't need to exist: the create screen says
+// there is no vault there yet.
+func TestApp_AMissingFolderShowsTheCreateScreen(t *testing.T) {
+	r := newAppRig(t)
+	missing := filepath.Join(t.TempDir(), "new")
+	r.openTyped(missing)
+	if r.shownScreen() != screenCreate {
+		t.Fatalf("expected the create screen, got %v", r.shownScreen())
+	}
+	if _, err := os.Stat(missing); err == nil {
+		t.Fatal("nothing should be created before a passphrase is confirmed")
 	}
 }

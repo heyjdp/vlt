@@ -50,7 +50,7 @@ type CreateScreen struct {
 	serverBtn  *widget.Button // nil when choosing a server isn't offered
 	progress   *widget.ProgressBarInfinite
 	errorLabel *widget.Label
-	recent     *widget.Select // nil when there are no recent vaults offered
+	picker     *vaultPicker // nil when the location is fixed
 	content    *fyne.Container
 }
 
@@ -59,10 +59,10 @@ type CreateScreen struct {
 // If onOpen is not nil, an "Open Existing Vault…" button calls it, so a vault
 // kept in another folder can be found again (for example after the saved
 // location was lost). If onServer is not nil, a "Use a Vault on a Server…"
-// button calls it. If recent is not nil, it is shown with them, to open
-// one of the recent vaults.
-func NewCreateScreen(vaultDir string, onCreate func(passphrase string), onOpen, onServer func(), recent *widget.Select) *CreateScreen {
-	s := &CreateScreen{onCreate: onCreate, recent: recent}
+// button calls it. If picker is not nil, it is shown above those buttons,
+// to open a recent vault or a location typed.
+func NewCreateScreen(vaultDir string, onCreate func(passphrase string), onOpen, onServer func(), picker *vaultPicker) *CreateScreen {
+	s := &CreateScreen{onCreate: onCreate, picker: picker}
 
 	s.entry = widget.NewPasswordEntry()
 	s.entry.SetPlaceHolder("New passphrase")
@@ -100,13 +100,13 @@ func NewCreateScreen(vaultDir string, onCreate func(passphrase string), onOpen, 
 		s.progress,
 		s.createBtn,
 	}
-	if onOpen != nil || onServer != nil || recent != nil {
+	if onOpen != nil || onServer != nil || picker != nil {
 		hint := caption("Already have a vault in another folder or on a server?")
 		hint.Alignment = fyne.TextAlignCenter
 		objects = append(objects, widget.NewSeparator(), hint)
 	}
-	if recent != nil {
-		objects = append(objects, recent)
+	if picker != nil {
+		objects = append(objects, picker.content)
 	}
 	if onOpen != nil {
 		s.openBtn = widget.NewButtonWithIcon("Open Existing Vault…", theme.FolderOpenIcon(), onOpen)
@@ -159,9 +159,7 @@ func (s *CreateScreen) SetBusy(busy bool) {
 				b.Disable()
 			}
 		}
-		if s.recent != nil {
-			s.recent.Disable()
-		}
+		s.picker.setBusy(true)
 		s.progress.Show()
 		s.progress.Start()
 		return
@@ -176,7 +174,5 @@ func (s *CreateScreen) SetBusy(busy bool) {
 			b.Enable()
 		}
 	}
-	if s.recent != nil {
-		s.recent.Enable()
-	}
+	s.picker.setBusy(false)
 }

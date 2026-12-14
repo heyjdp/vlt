@@ -65,6 +65,11 @@ func withDefaultVault(dir string) func(*Settings) {
 // vaultFromEnv marks the location as set by VLT_VAULT_DIR.
 func vaultFromEnv(s *Settings) { s.env = map[Setting]string{SettingVault: envVaultDir} }
 
+// withRecentVaults saves texts as the recent vaults, the most recent first.
+func withRecentVaults(texts ...string) func(*Settings) {
+	return func(s *Settings) { s.prefs.SetStringList(prefRecentVaults, texts) }
+}
+
 // localAt is the local vault location dir.
 func localAt(dir string) store.Location { return store.Location{Path: dir} }
 

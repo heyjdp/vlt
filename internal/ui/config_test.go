@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -435,5 +436,131 @@ func TestMigratePreferences_AnEmptyOldLocationIsNotCopied(t *testing.T) {
 	MigratePreferences(a.Preferences(), legacy, quietLog())
 	if got := restart(a.Preferences()).Vault(); got != localAt("/default") {
 		t.Fatalf("location = %v, want the default", got)
+	}
+}
+
+// committedIn commits each location in turn, as unlocking each would, and
+// returns the test app's preferences and the settings as the next launch
+// loads them, at the last one.
+func committedIn(t *testing.T, texts ...string) (fyne.Preferences, *Settings) {
+	t.Helper()
+	a := test.NewTempApp(t)
+	s := restart(a.Preferences())
+	for _, text := range texts {
+		s.ProposeVault(location(t, text))
+		s.CommitVault()
+	}
+	return a.Preferences(), restart(a.Preferences())
+}
+
+// locations parses each text.
+func locations(t *testing.T, texts ...string) []store.Location {
+	t.Helper()
+	var out []store.Location
+	for _, text := range texts {
+		out = append(out, location(t, text))
+	}
+	return out
+}
+
+// The recent vaults are the three opened before the current one, most
+// recent first; older ones fall off the list, which keeps no more than it
+// offers.
+func TestSettings_RecentVaultsAreTheLastThreeOthers(t *testing.T) {
+	prefs, s := committedIn(t, "/a", "me@nas:/srv/b", "/c", "/d", "/e")
+
+	if s.Vault() != location(t, "/e") {
+		t.Fatalf("Vault() = %v, want /e", s.Vault())
+	}
+	if got, want := s.RecentVaults(), locations(t, "/d", "/c", "me@nas:/srv/b"); !slices.Equal(got, want) {
+		t.Fatalf("RecentVaults() = %v, want %v", got, want)
+	}
+	if saved := prefs.StringList(prefRecentVaults); len(saved) != maxRecentVaults+1 {
+		t.Fatalf("saved list %v; want the current vault and %d others", saved, maxRecentVaults)
+	}
+}
+
+// While a location not yet opened is shown, three vaults are still
+// offered, not the four kept.
+func TestSettings_ThreeAreOfferedWhileANewLocationIsShown(t *testing.T) {
+	_, s := committedIn(t, "/a", "/b", "/c", "/d")
+	s.ProposeVault(location(t, "/new"))
+
+	if got, want := s.RecentVaults(), locations(t, "/d", "/c", "/b"); !slices.Equal(got, want) {
+		t.Fatalf("RecentVaults() = %v, want %v", got, want)
+	}
+}
+
+// Opening a vault again moves it to the front instead of listing it twice,
+// even written another way, so no older vault loses its place to a repeat.
+func TestSettings_ReopeningAVaultMovesItToTheFront(t *testing.T) {
+	_, s := committedIn(t, "/a", "me@nas:/srv/b", "/c", "/d", "ssh://me@nas/srv/b")
+
+	if got, want := s.RecentVaults(), locations(t, "/d", "/c", "/a"); !slices.Equal(got, want) {
+		t.Fatalf("RecentVaults() = %v, want %v", got, want)
+	}
+}
+
+// A location proposed but never opened (a typo, a server that has moved)
+// is not remembered: the next launch doesn't offer it.
+func TestSettings_AProposedLocationIsNotRemembered(t *testing.T) {
+	prefs, s := committedIn(t, "/a", "nas:/old")
+	s.ProposeVault(location(t, "nas:/typo"))
+	s.ProposeVault(location(t, "/elsewhere"))
+
+	if got, want := s.RecentVaults(), locations(t, "nas:/old", "/a"); !slices.Equal(got, want) {
+		t.Fatalf("RecentVaults() = %v, want %v", got, want)
+	}
+	if got, want := restart(prefs).RecentVaults(), locations(t, "/a"); !slices.Equal(got, want) {
+		t.Fatalf("after a restart RecentVaults() = %v, want %v", got, want)
+	}
+}
+
+// A first launch has no recent vaults.
+func TestSettings_NoRecentVaultsAtFirst(t *testing.T) {
+	s := restart(test.NewTempApp(t).Preferences())
+	s.ProposeVault(location(t, "/elsewhere"))
+
+	if got := s.RecentVaults(); len(got) != 0 {
+		t.Fatalf("RecentVaults() = %v, want none", got)
+	}
+}
+
+// A vault saved by a version without the list is its first entry.
+func TestSettings_TheSavedLocationStartsTheList(t *testing.T) {
+	a := test.NewTempApp(t)
+	a.Preferences().SetString(prefVaultDir, "me@nas:/srv/vault")
+	s := restart(a.Preferences())
+	s.ProposeVault(location(t, "/elsewhere"))
+
+	if got, want := s.RecentVaults(), locations(t, "me@nas:/srv/vault"); !slices.Equal(got, want) {
+		t.Fatalf("RecentVaults() = %v, want %v", got, want)
+	}
+}
+
+// Entries that no longer parse, and repeats, are skipped.
+func TestSettings_UnparsableAndRepeatedRecentVaultsAreSkipped(t *testing.T) {
+	a := test.NewTempApp(t)
+	a.Preferences().SetStringList(prefRecentVaults, []string{"nas:", "/a", "", "/a", "/b"})
+	s := restart(a.Preferences())
+
+	if got, want := s.RecentVaults(), locations(t, "/a", "/b"); !slices.Equal(got, want) {
+		t.Fatalf("RecentVaults() = %v, want %v", got, want)
+	}
+}
+
+// While VLT_VAULT_DIR fixes the location, no other vault is offered, and
+// opening it doesn't add it to the list.
+func TestSettings_NoRecentVaultsWhileTheEnvironmentFixesTheLocation(t *testing.T) {
+	a := test.NewTempApp(t)
+	a.Preferences().SetStringList(prefRecentVaults, []string{"/a"})
+	s := LoadSettings(a.Preferences(), env(map[string]string{envVaultDir: "/fixed"}), "/default", quietLog())
+	s.CommitVault()
+
+	if got := s.RecentVaults(); len(got) != 0 {
+		t.Fatalf("RecentVaults() = %v, want none", got)
+	}
+	if got := a.Preferences().StringList(prefRecentVaults); !slices.Equal(got, []string{"/a"}) {
+		t.Fatalf("saved list = %v, want it unchanged", got)
 	}
 }
