@@ -285,7 +285,7 @@ vlt/
 
 ### 2.2 go.mod
 
-`go.mod` is the source of truth for the Go version and dependencies; manage it with `go get` and `go mod tidy`, never by hand. It sets `go 1.26.1` with `toolchain go1.27.4` (a patched Go, which CI's `setup-go` honours via `go-version-file: go.mod`).
+`go.mod` is the source of truth for the Go version and dependencies; manage it with `go get` and `go mod tidy`, never by hand. It sets `go 1.26.1` with `toolchain go1.27.5` (a patched Go, which CI's `setup-go` honours via `go-version-file: go.mod`).
 
 ### 2.3 Makefile
 
