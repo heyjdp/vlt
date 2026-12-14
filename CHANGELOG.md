@@ -5,6 +5,8 @@ All notable changes to vlt are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-14
+
 ### Added
 - **Open another vault from the start screens.** The unlock and create screens have a box, *Open another vault*, for a folder or a server location (`user@host:/path`), with *Open*. When the vault can't be read or its server can't be reached, the error screen has the same box, *Vault location*, filled in with the location that failed, so a server whose address changed can be corrected there. On the unlock and error screens a folder button fills the box (the create screen's *Open Existing Vault…* already browses). When there are recent vaults, the box has a drop-down of them: the last three vaults opened other than the current one, on this computer or on a server. Choosing one fills the box; *Open* (or Enter) opens it. A folder must be a full path; `~` stands for your home folder. A location is remembered only once a vault there is unlocked or created, so a mistyped one never appears. None of this is shown while `VLT_VAULT_DIR` sets the location.
 
