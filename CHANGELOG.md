@@ -9,7 +9,8 @@ All notable changes to vlt are documented here. The format follows
 - **Open another vault from the start screens.** The unlock screen has a box, *Open another vault*, for a folder or a server location (`user@host:/path`), with a folder button that fills it and *Open*. When the vault can't be read or its server can't be reached, the error screen has the same box, *Vault location*, filled in with the location that failed, so a server whose address changed can be corrected there. Both screens, and the create screen beside *Open Existing Vault…* and *Use a Vault on a Server…*, list *Recent vaults*: the last three vaults opened other than the current one, on this computer or on a server. A location is remembered only once a vault there is unlocked or created, so a mistyped one never appears. None of this is shown while `VLT_VAULT_DIR` sets the location.
 
 ### Security
-- Built with the go1.27.5 toolchain, which fixes four vulnerabilities in the Go standard library that vlt's code can reach: three in `net/http` (GO-2026-7049, GO-2026-7051 and GO-2026-7052, used by the update check) and one in `encoding/json` (GO-2026-7038). `golang.org/x/net` is updated to v0.64.0, which fixes GO-2026-7051 and GO-2026-7052 there too.
+- Built with the go1.27.5 toolchain, which fixes four vulnerabilities in the Go standard library that vlt's code can reach: three in `net/http` (GO-2026-7049, GO-2026-7051 and GO-2026-7052, used by the update check) and one in `encoding/json` (GO-2026-7038). `golang.org/x/net` is updated to v0.64.0, which fixes GO-2026-7051 and GO-2026-7052 there too, with the `golang.org/x` modules it needs (`crypto`, `sys`, `term`, `text`).
+- `github.com/pkg/sftp` is updated to v1.13.13, which fixes GO-2026-7077. vlt doesn't call the affected code.
 
 ## [0.4.1] - 2026-12-04
 
