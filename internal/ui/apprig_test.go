@@ -432,10 +432,18 @@ func (r *appRig) recentOffered() []string {
 	r.t.Helper()
 	items := r.openDropDown()
 	var names []string
-	for _, item := range items {
-		names = append(names, findType[*canvas.Text](item).Text)
+	for i, item := range items {
+		label := findType[*canvas.Text](item)
+		if label == nil {
+			r.t.Fatalf("drop-down item %d has no text", i)
+		}
+		names = append(names, label.Text)
 	}
-	findType[*widget.PopUpMenu](r.window.Canvas().Overlays().Top()).Hide()
+	menu := findType[*widget.PopUpMenu](r.window.Canvas().Overlays().Top())
+	if menu == nil {
+		r.t.Fatal("the drop-down closed before its items were read")
+	}
+	menu.Hide()
 	return names
 }
 
