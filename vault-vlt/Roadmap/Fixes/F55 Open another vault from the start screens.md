@@ -65,9 +65,9 @@ Built on the branch `feat/recent-vaults` (c26cb40, then e2020b5 after the first 
 - [x] README (features, default location, restoring, vaults on a server with a tip for a changing address, settings file, configuration, test list), DESIGN (`vaultpicker.go`, `config.go`, `unlock.go`, `create.go`, `app.go`), GLOSSARY (*Vault location*, *Recent vaults*), CHANGELOG (Added), [[Unlock Flow]], [[Architecture Overview]]
 - [x] First independent code review: an arrow key on the recent-vaults `Select` switched vault at once, even while disabled; fixed in e2020b5 (one location box with a drop-down)
 - [x] First tests and tooling review: about 20 surviving mutants (remembering only on commit, the dedupe and caps, Enter, the drop-down's order, the busy state with recent vaults); covered in e2020b5, and the 22 targeted mutants re-run were all killed
-- [ ] Second independent code review
-- [ ] Second tests and tooling review
-- [ ] `make check` passes on the branch
+- [x] Second independent code review: no bugs. Nits left as they are: a server path written with and without a trailing `/` is two recent vaults (both open the same vault), and a relative name with a colon (`vault:2026`) is read as a server, as `store.ParseLocation` always has
+- [x] Second tests and tooling review: tooling clean, no flaky tests (`-race -count=3`); of 72 new mutants, 13 survived, the real gaps (a server path checked as local, `~` alone, `~bob`, no home folder, the label, the drop-down's arrow while busy) covered in aef6d07, the rest equivalent
+- [x] `make check` passes on the branch
 - [ ] The user tests a build (a server whose address changed; going back to a recent vault)
 - [ ] Merged into `main`
 
