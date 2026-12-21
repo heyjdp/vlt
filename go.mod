@@ -6,7 +6,7 @@ toolchain go1.27.5
 
 require (
 	filippo.io/age v1.4.0
-	fyne.io/fyne/v2 v2.8.4
+	fyne.io/fyne/v2 v2.8.5
 	github.com/awnumar/memguard v0.23.0
 	github.com/pkg/sftp v1.13.13
 )
