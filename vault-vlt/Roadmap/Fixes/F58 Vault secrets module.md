@@ -57,14 +57,16 @@ Built on the branch `refactor/vault-secrets`, on top of `refactor/upgrade-report
 
 ## Tests
 - `fileops_test.go`: an import while a save runs, a save while an import runs, and an import that replaces while a delete runs: the second is refused with the wait message, and once the first has run the vault holds only its change (`TestMainView_ImportsAndSecretChangesRunOneAtATime`). Written first; before the fix all three ran both changes (the replace stored "v2", the save stored "new", the import was saved).
-- `secrets_test.go`: what holds a taken file, read the same way for every caller: a create under a name in use, a create under a name sharing its file, an update of a file now held by another name, and a create over a file that can't be read (`TestVaultSecrets_ATakenFileSaysWhatHoldsIt`).
+- `secrets_test.go`: what holds a taken file, read the same way for every caller, on the fake and on a real vault: a create under a name in use, a create under a name sharing its file, an update of a file now held by another name, and a create over a file that can't be read (`TestVaultSecrets_ATakenFileSaysWhatHoldsIt`).
 - `detail_test.go`: a new secret whose name differs only in case or punctuation from one in its group asks for another name, in the panel's words (`TestDetailView_NewSecretWithATakenNameAsksForAnother`, new: a characterization test added before the wording moved).
 - Over `fakeSecrets` (`newFakeView`): the main view's show, save, create, delete and import tests; the detail panel's save over a file now held by another secret (no second store opened to replace it); the list's failed load with *Retry* (no longer skipped on Windows or as root, since it needs no folder permissions) and its skipped files with *Details…*; and the one-at-a-time test above. The rest keep the temporary vault.
 
 ## Verification
 - [x] `go test -race -shuffle=on -timeout 10m ./...`, `go vet` and `golangci-lint` (v2.15.0, `run` and `fmt --diff`) pass
 - [x] DESIGN (`secrets.go`, `operations.go`, `mainview.go`, `list.go`, `detail.go`, `fileops.go`, `settings.go`), README (import one at a time, the test list, the file tree), CHANGELOG (*Fixed*), [[Architecture Overview]], a follow-up line in [[F41 Operations]]
-- [ ] Independent code review
+- [x] Independent code review: no bugs; the fix covers every secret-changing path, and the taken-file reading matches both old call sites (a bare `ErrSecretExists` is never returned)
+- [x] Tests and tooling review: the fix test fails without the fix; moving the list's load-error test to the fake had lost the check that an unlistable vault folder fails `Contents`, now a store test (`TestStore_Contents_FailsWhenTheVaultFolderCannotBeListed`); the taken-file table runs on the fake and on a real vault, so the fake can't drift there. Not covered, as before this change: "Saving…" and the disabled Save while a change runs
+- [x] Documentation review: CHANGELOG wording, the [[Architecture Overview]], follow-up line in [[F41 Operations]], this note's links
 - [ ] Merged into `main`
 
 ## Related

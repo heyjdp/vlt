@@ -1,8 +1,11 @@
 package store
 
 import (
+	"bytes"
 	"errors"
 	"testing"
+
+	"filippo.io/age"
 
 	"github.com/heyjdp/vlt/internal/crypto"
 )
@@ -18,6 +21,8 @@ var errUnreadable = errors.New("no key in the set reads it")
 // the X25519 key again).
 type testKeys struct {
 	old, pq *crypto.Identity
+	// onPassphrase is "x" encrypted to a passphrase: a file on neither key.
+	onPassphrase []byte
 }
 
 // keySetCase is one state of a key set, built with the transitions Open
@@ -180,9 +185,32 @@ func newTestKeys(t *testing.T) testKeys {
 	if err != nil {
 		t.Fatal(err)
 	}
-	k := testKeys{old: legacyVaultKey(t), pq: pq}
+	k := testKeys{old: legacyVaultKey(t), pq: pq, onPassphrase: encryptToPassphrase(t)}
 	t.Cleanup(func() { k.old.Zero(); k.pq.Zero() })
 	return k
+}
+
+// encryptToPassphrase returns "x" encrypted to a passphrase (work factor
+// 10, which the key set never derives: it holds no passphrase).
+func encryptToPassphrase(t *testing.T) []byte {
+	t.Helper()
+	r, err := age.NewScryptRecipient(internalPass)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.SetWorkFactor(10)
+	var buf bytes.Buffer
+	w, err := age.Encrypt(&buf, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write([]byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
 }
 
 // encryptTo returns "x" encrypted to key.
@@ -228,6 +256,11 @@ func TestKeySet_AnswersWhatEachStateAllows(t *testing.T) {
 
 			checkOpen(t, "a file on the old key", ks, encryptTo(t, k.old), tc.openOld)
 			checkOpen(t, "a file on the post-quantum key", ks, encryptTo(t, k.pq), tc.openPQ)
+			// Neither kind of key: never sent to the retired key or reported as
+			// an undone upgrade, in any state. (Mutant: open testing !PostQuantum
+			// for the retired key's branch.)
+			checkOpen(t, "a file on a passphrase", ks, k.onPassphrase, errUnreadable)
+			checkOpen(t, "a file that isn't age", ks, []byte("not an age file\n"), errUnreadable)
 			if err := ks.maySave(); !errors.Is(err, tc.save) {
 				t.Errorf("maySave() = %v; want %v", err, tc.save)
 			}

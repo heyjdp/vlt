@@ -65,6 +65,7 @@ func TestRecipientsOf_ReadsOnlyTheHeadersStanzaLines(t *testing.T) {
 		{"several stanzas", intro + "-> X25519 a\nb\n-> mlkem768x25519 c\nd\n-> scrypt e 18\nf\n--- mac\n", crypto.Recipients{X25519: true, PostQuantum: true, Passphrase: true}},
 		{"stanza name in the body", intro + "-> X25519 a\nb\n--- mac\n\n-> scrypt e 18\n", crypto.Recipients{X25519: true}},
 		{"name without its argument", intro + "-> X25519\n--- mac\n", crypto.Recipients{}},
+		{"stanza text mid-line", intro + "-> scrypt e 18 -> X25519 a\nf\n--- mac\n", crypto.Recipients{Passphrase: true}},
 		{"longer name", intro + "-> X25519x a\n--- mac\n", crypto.Recipients{}},
 		{"header cut short", intro + "-> mlkem768x25519 ", crypto.Recipients{PostQuantum: true}},
 	} {

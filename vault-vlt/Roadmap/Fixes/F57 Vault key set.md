@@ -73,7 +73,9 @@ Built on the branch `refactor/vault-key-set`, on top of `refactor/upgrade-report
 ## Verification
 - [x] `go test -race -shuffle=on -timeout 10m ./...`, `go vet` and `golangci-lint` (v2.15.0, `run` and `fmt --diff`) pass
 - [x] DESIGN (`crypto/vault.go`, `store.go`, `vault.go`, `migrate.go`, the new `keyset.go`, the layout tree), README (the file tree, the crypto and store test lists), [[Architecture Overview]], a follow-up line in [[F54 Post-quantum vault key]]
-- [ ] Independent code review
+- [x] Independent code review: no bugs; every function compared with the code before, and the holdKeyCopy restructure equivalent (it runs only on a new Store)
+- [x] Tests and tooling review: the store test edits are only renames; of 39 keySet mutants three survived, one real (a file on neither key sent to the retired key's branch), now killed by a passphrase file and a non-age file in every state; `RecipientsOf` checked against stanza text mid-line
+- [x] Documentation review: README's tree and test lists, the [[Architecture Overview]], DESIGN's `keyset.go` entry (the order in `open`), and follow-up lines in [[F54 Post-quantum vault key]]
 - [ ] Merged into `main`
 
 ## Related

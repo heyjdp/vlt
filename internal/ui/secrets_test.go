@@ -3,6 +3,8 @@ package ui
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -227,28 +229,50 @@ func TestVaultSecrets_ATakenFileSaysWhatHoldsIt(t *testing.T) {
 			vs.create(testutil.PasswordSecret("damaged", "y", "work"), c, func() {})
 		}, takenUnreadable, ""},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			test.NewTempApp(t)
+	// Each case runs on the fake and on a real vault, so the fake can't
+	// drift from the store where the main view's tests rely on it.
+	adapters := []struct {
+		name string
+		new  func(t *testing.T) secretStore
+	}{
+		{"fake", func(t *testing.T) secretStore {
 			fake := newFakeSecrets(t, testutil.PasswordSecret("GitHub Key", "x", "work"))
 			fake.damage("damaged", "work", errors.New("not age"))
-			vs := newVaultSecrets(fake, testOps(t, inlineRunner()))
-			var got *fileTaken
+			return fake
+		}},
+		{"store", func(t *testing.T) secretStore {
+			s := openTestStore(t)
+			if err := s.Create(context.Background(), testutil.PasswordSecret("GitHub Key", "x", "work")); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(s.Dir(), "work", "damaged.age"), []byte("not age"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			return s
+		}},
+	}
+	for _, a := range adapters {
+		for _, tt := range tests {
+			t.Run(a.name+"/"+tt.name, func(t *testing.T) {
+				test.NewTempApp(t)
+				vs := newVaultSecrets(a.new(t), testOps(t, inlineRunner()))
+				var got *fileTaken
 
-			tt.write(vs, secretChange{
-				taken:  func(ft fileTaken) { got = &ft },
-				failed: func(err error) { t.Fatalf("a taken file must be told to taken, not failed: %v", err) },
+				tt.write(vs, secretChange{
+					taken:  func(ft fileTaken) { got = &ft },
+					failed: func(err error) { t.Fatalf("a taken file must be told to taken, not failed: %v", err) },
+				})
+
+				if got == nil || got.by != tt.want {
+					t.Fatalf("taken = %+v, want by %d", got, tt.want)
+				}
+				switch {
+				case got.holder != nil && got.holder.Name != tt.holder:
+					t.Fatalf("held by %q, want %q", got.holder.Name, tt.holder)
+				case got.holder == nil && (tt.holder != "" || got.readErr == nil):
+					t.Fatalf("only an unreadable file has no holder, and it says why: %+v", got)
+				}
 			})
-
-			if got == nil || got.by != tt.want {
-				t.Fatalf("taken = %+v, want by %d", got, tt.want)
-			}
-			switch {
-			case got.holder != nil && got.holder.Name != tt.holder:
-				t.Fatalf("held by %q, want %q", got.holder.Name, tt.holder)
-			case got.holder == nil && (tt.holder != "" || got.readErr == nil):
-				t.Fatalf("only an unreadable file has no holder, and it says why: %+v", got)
-			}
-		})
+		}
 	}
 }
