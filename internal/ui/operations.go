@@ -100,8 +100,8 @@ func (o *operations) over() bool {
 type opKind string
 
 const (
-	// opSecretChange is saving or deleting a secret, which must not
-	// interleave.
+	// opSecretChange is saving, deleting or importing a secret (an import
+	// that replaces one included), which must not interleave.
 	opSecretChange opKind = "secret change"
 	// opVault is changing the whole vault: changing the passphrase, moving
 	// (copying) it or switching to another. Only changeVault and

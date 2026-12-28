@@ -160,9 +160,10 @@ func (fo *FileOps) askGroup(f importedFile) {
 
 // importSecret creates an imported file secret in the background, asking
 // before replacing an existing one. The store's refusal carries the secret
-// already there, so asking needs no second read of the vault.
+// already there, so asking needs no second read of the vault. Like a save
+// or delete it is a secret change: one already running refuses it.
 func (fo *FileOps) importSecret(secret *store.Secret, f importedFile) {
-	start(fo.ops, &operation{failed: func(err error) {
+	start(fo.ops, &operation{kind: opSecretChange, failed: func(err error) {
 		var exists *store.ExistsError
 		if errors.As(err, &exists) {
 			fo.askReplace(secret, exists, f)
@@ -177,6 +178,7 @@ func (fo *FileOps) importSecret(secret *store.Secret, f importedFile) {
 // askReplace asks before overwriting the secret that holds an import's
 // file. If that file can't be read, or is held by a differently named
 // secret (same SecretID), replacing is refused and the user is told why.
+// The replace is a secret change: one already running refuses it.
 func (fo *FileOps) askReplace(secret *store.Secret, exists *store.ExistsError, f importedFile) {
 	existing := exists.Existing
 	if existing == nil {
@@ -194,7 +196,7 @@ func (fo *FileOps) askReplace(secret *store.Secret, exists *store.ExistsError, f
 		title:   "Secret already exists",
 		message: fmt.Sprintf("A %s secret named %q already exists in group %q.\nReplace it with the imported file?", existing.Type, secret.Name, secret.Group),
 	}, func() {
-		start(fo.ops, &operation{doing: fmt.Sprintf("Couldn't replace %q", secret.Name)},
+		start(fo.ops, &operation{kind: opSecretChange, doing: fmt.Sprintf("Couldn't replace %q", secret.Name)},
 			func(ctx context.Context) (none, error) { return none{}, fo.vaultStore.Update(ctx, secret) },
 			func(none) { fo.importDone(secret, f) })
 	})

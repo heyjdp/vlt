@@ -342,3 +342,95 @@ func TestApp_LockDismissesOpenDialogs(t *testing.T) {
 		t.Fatal("locking must dismiss dialogs left open in the session")
 	}
 }
+
+// An import, an import that replaces, a save and a delete all change the
+// vault's secrets, so one never starts while another runs: it is refused,
+// the status bar asks the user to wait, and the vault keeps the change
+// already running alone.
+func TestMainView_ImportsAndSecretChangesRunOneAtATime(t *testing.T) {
+	idRSA := func(content string) *fakeURIReader {
+		return &fakeURIReader{Reader: strings.NewReader(content), uri: storage.NewFileURI("/tmp/id_rsa")}
+	}
+	// importInto imports id_rsa (content) and answers the group question
+	// with keys, up to the press of Import.
+	importInto := func(t *testing.T, f *viewFixture, content string) {
+		t.Helper()
+		f.importFile(t, idRSA(content))
+		test.Type(dialogEntry(t, f.window), "keys")
+	}
+	tests := []struct {
+		name string
+		// running starts one change and leaves it in flight (held);
+		// overlapping then asks for a second.
+		running, overlapping func(t *testing.T, f *viewFixture)
+		// kept checks the vault after both, once the first has run.
+		kept func(t *testing.T, f *viewFixture)
+	}{
+		{
+			name: "an import while a save runs",
+			running: func(t *testing.T, f *viewFixture) {
+				importInto(t, f, "k") // the group question left open
+				f.hold()
+				f.selectRow(0)
+				formEntries(f.view.detail)[1].SetText("new")
+				f.tap(t, "Save")
+			},
+			overlapping: func(t *testing.T, f *viewFixture) { test.Tap(dialogButton(t, f.window, "Import")) },
+			kept: func(t *testing.T, f *viewFixture) {
+				if _, err := f.store.Get(t.Context(), "id_rsa", "keys"); err == nil {
+					t.Error("the refused import must not be saved")
+				}
+			},
+		},
+		{
+			name: "a save while an import runs",
+			running: func(t *testing.T, f *viewFixture) {
+				f.selectRow(0)
+				formEntries(f.view.detail)[1].SetText("new")
+				importInto(t, f, "k")
+				f.hold()
+				test.Tap(dialogButton(t, f.window, "Import"))
+			},
+			overlapping: func(t *testing.T, f *viewFixture) { f.tap(t, "Save") },
+			kept: func(t *testing.T, f *viewFixture) {
+				if got, err := f.store.Get(t.Context(), "gh", "work"); err != nil || got.Value != "old" {
+					t.Errorf("the refused save must not be saved: %+v, %v", got, err)
+				}
+			},
+		},
+		{
+			name: "an import that replaces while a delete runs",
+			running: func(t *testing.T, f *viewFixture) {
+				importInto(t, f, "v1")
+				test.Tap(dialogButton(t, f.window, "Import"))
+				test.Tap(dialogButton(t, f.window, "OK")) // the completion message
+				importInto(t, f, "v2")
+				test.Tap(dialogButton(t, f.window, "Import")) // asks to replace
+				f.hold()
+				f.selectRow(0) // gh
+				f.tap(t, "Delete")
+				test.Tap(dialogButton(t, f.window, "Yes"))
+			},
+			overlapping: func(t *testing.T, f *viewFixture) { test.Tap(dialogButton(t, f.window, "Yes")) }, // replace
+			kept: func(t *testing.T, f *viewFixture) {
+				if got, err := f.store.Get(t.Context(), "id_rsa", "keys"); err != nil || got.Value != "djE=" { // base64("v1")
+					t.Errorf("the refused replace must keep the imported file: %+v, %v", got, err)
+				}
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newView(t, testutil.PasswordSecret("gh", "old", "work"))
+			tt.running(t, f)
+
+			tt.overlapping(t, f)
+
+			if got := f.status.Text; got != waitMessage {
+				t.Errorf("the status bar says %q, want %q", got, waitMessage)
+			}
+			f.held.flush()
+			tt.kept(t, f)
+		})
+	}
+}
