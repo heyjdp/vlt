@@ -1,7 +1,6 @@
 package store
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -453,7 +452,7 @@ func openWithoutKeyFile(ctx context.Context, fsys vaultFS, loc Location, passphr
 		if err != nil {
 			return nil, fmt.Errorf("store.Open: %w", err)
 		}
-		if !encryptedToPassphrase(data) {
+		if !crypto.RecipientsOf(data).Passphrase {
 			continue // a format-2 or 3 secret, encrypted to a vault key
 		}
 		passphraseFiles++
@@ -479,21 +478,6 @@ func openWithoutKeyFile(ctx context.Context, fsys vaultFS, loc Location, passphr
 		return nil, fmt.Errorf("store.Open %q: %w", loc, ErrKeyMissing)
 	}
 	return nil, fmt.Errorf("store.Open: %w", ErrWrongPassphrase)
-}
-
-// encryptedToPassphrase reports whether an age file has a scrypt
-// (passphrase) recipient stanza in its header, as format-1 secrets do.
-// Secrets encrypted to a vault key have only that key's stanza: X25519
-// (format 2) or mlkem768x25519 (format 3).
-func encryptedToPassphrase(data []byte) bool {
-	return hasStanza(data, "scrypt")
-}
-
-// hasStanza reports whether an age file's header has a recipient stanza of
-// the given type.
-func hasStanza(data []byte, typ string) bool {
-	header, _, _ := bytes.Cut(data, []byte("\n---"))
-	return bytes.Contains(header, []byte("\n-> "+typ+" "))
 }
 
 // Change says how a change to the vault ended (see ChangeOf). The zero

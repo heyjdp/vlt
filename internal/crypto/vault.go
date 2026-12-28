@@ -86,3 +86,33 @@ func Unwraps(id *Identity, ciphertext []byte) error {
 		return fmt.Errorf("crypto.Unwraps: %w", err)
 	}
 }
+
+// Recipients says which kinds of recipient stanza an age file's header
+// holds (see RecipientsOf).
+type Recipients struct {
+	// X25519 is a stanza for an X25519 key: a legacy vault key.
+	X25519 bool
+	// PostQuantum is a stanza for a hybrid ML-KEM-768 + X25519 key
+	// (age's mlkem768x25519): a post-quantum vault key.
+	PostQuantum bool
+	// Passphrase is a scrypt stanza: a file encrypted directly to a
+	// passphrase, as format-1 secrets and wrapped vault keys are.
+	Passphrase bool
+}
+
+// RecipientsOf reports which kinds of recipient stanza the header of the
+// age file ciphertext holds. It only looks at the header's text (up to the
+// first line starting "---"), without parsing it or unwrapping anything, so
+// it can't fail: bytes that aren't an age file have no stanzas, and a stanza
+// is reported whether or not any key unwraps it.
+func RecipientsOf(ciphertext []byte) Recipients {
+	header, _, _ := bytes.Cut(ciphertext, []byte("\n---"))
+	has := func(typ string) bool {
+		return bytes.Contains(header, []byte("\n-> "+typ+" "))
+	}
+	return Recipients{
+		X25519:      has("X25519"),
+		PostQuantum: has("mlkem768x25519"),
+		Passphrase:  has("scrypt"),
+	}
+}

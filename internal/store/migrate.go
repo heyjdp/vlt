@@ -619,7 +619,7 @@ func (s *Store) unreadableToRetired(ctx context.Context) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if hasStanza(data, "X25519") && errors.Is(crypto.Unwraps(s.id, data), crypto.ErrNotRecipient) {
+		if crypto.RecipientsOf(data).X25519 && errors.Is(crypto.Unwraps(s.id, data), crypto.ErrNotRecipient) {
 			return path, nil
 		}
 	}
@@ -675,7 +675,7 @@ func (s *Store) rewriteFile(name string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if !hasStanza(data, "X25519") {
+	if !crypto.RecipientsOf(data).X25519 {
 		return false, nil
 	}
 	plaintext, err := crypto.Decrypt(s.retired, data)
@@ -697,7 +697,7 @@ func (s *Store) migrateFile(passphrase, name string) (bool, error) {
 		crypto.Wipe(probe) // already migrated; the plaintext is not needed
 		return false, nil
 	}
-	if !encryptedToPassphrase(data) {
+	if !crypto.RecipientsOf(data).Passphrase {
 		// Another vault's file, or damaged: no passphrase reads it.
 		s.log.Warn("cannot migrate secret; left untouched", "path", name)
 		s.skipped = append(s.skipped, name)

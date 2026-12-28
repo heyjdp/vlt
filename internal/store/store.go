@@ -474,8 +474,9 @@ func (s *Store) openSecret(file string, ciphertext []byte) (*Secret, error) {
 // with the key copy's key (ErrUpgradeUndone if there is none); and any
 // other file with the vault key.
 func (s *Store) decrypt(ciphertext []byte) ([]byte, error) {
+	to := crypto.RecipientsOf(ciphertext)
 	switch {
-	case hasStanza(ciphertext, "X25519") && s.id.PostQuantum():
+	case to.X25519 && s.id.PostQuantum():
 		switch {
 		case s.retired != nil:
 		case s.undone:
@@ -484,9 +485,9 @@ func (s *Store) decrypt(ciphertext []byte) ([]byte, error) {
 			return nil, errNoRetiredKey
 		}
 		return crypto.Decrypt(s.retired, ciphertext)
-	case s.pqKey != nil && hasStanza(ciphertext, "mlkem768x25519"):
+	case s.pqKey != nil && to.PostQuantum:
 		return crypto.Decrypt(s.pqKey, ciphertext)
-	case s.undone && !s.id.PostQuantum() && hasStanza(ciphertext, "mlkem768x25519"):
+	case s.undone && !s.id.PostQuantum() && to.PostQuantum:
 		return nil, ErrUpgradeUndone
 	}
 	return crypto.Decrypt(s.id, ciphertext)
