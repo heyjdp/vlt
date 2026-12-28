@@ -35,7 +35,7 @@ created: 2026-12-28
 
 # F58: Vault secrets module
 
-Built on the branch `refactor/vault-secrets`, from the architecture review of 2026-12-28 (candidate 3). A bug the review's reading turned up is fixed first, in its own commit.
+Built on the branch `refactor/vault-secrets`, on top of `refactor/upgrade-report` ([[F56 One format-upgrade report]]), from the architecture review of 2026-12-28 (candidate 3). A bug the review's reading turned up is fixed first, in its own commit.
 
 ## Problem
 - **An import could run alongside a save or delete.** `opSecretChange` is "saving or deleting a secret, which must not interleave", and the detail panel claimed it for both. `FileOps.importSecret` (the import's `Create`) and the replace it asks for (`Update`) set no kind, though they run on the same session operations, so an import confirmed while a save or delete ran, or a save asked for while an import ran, went ahead at the same time.
@@ -63,11 +63,13 @@ Built on the branch `refactor/vault-secrets`, from the architecture review of 20
 
 ## Verification
 - [x] `go test -race -shuffle=on -timeout 10m ./...`, `go vet` and `golangci-lint` (v2.15.0, `run` and `fmt --diff`) pass
-- [x] DESIGN (`secrets.go`, `operations.go`, `mainview.go`, `list.go`, `detail.go`, `fileops.go`, `settings.go`), README (import one at a time, the test list, the file tree), CHANGELOG (*Fixed*)
+- [x] DESIGN (`secrets.go`, `operations.go`, `mainview.go`, `list.go`, `detail.go`, `fileops.go`, `settings.go`), README (import one at a time, the test list, the file tree), CHANGELOG (*Fixed*), [[Architecture Overview]], a follow-up line in [[F41 Operations]]
 - [ ] Independent code review
 - [ ] Merged into `main`
 
 ## Related
+- [[F41 Operations]]
+- [[F51 Vault-wide changes]]
 - [[F52 Main view]]
 - [[F56 One format-upgrade report]]
 - [[Roadmap]]

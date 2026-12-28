@@ -52,7 +52,7 @@ created: 2026-12-28
 Built on the branch `refactor/vault-key-set`, on top of `refactor/upgrade-report` ([[F56 One format-upgrade report]]), from the architecture review of 2026-12-28 (candidate 2). Structural only: no behaviour changes.
 
 ## Problem
-- **The Store's key state was a dozen fields.** `Store` carried the vault key (`id`) and eleven fields of format-upgrade state beside it (`retired`, `pqKey`, `restoreKey`, `undone`, `undoneWhy`, `undoneBy`, `oldKeyUnverified`, `rekeepRetired`, `damagedKeyCopy`, `rewritePending`, `migrated`, `wrappedKey`), set by the steps of [[F54 Post-quantum vault key]].
+- **The Store's key state was a dozen fields.** `Store` carried the vault key (`id`) and twelve fields of format-upgrade state beside it (`retired`, `pqKey`, `restoreKey`, `undone`, `undoneWhy`, `undoneBy`, `oldKeyUnverified`, `rekeepRetired`, `damagedKeyCopy`, `rewritePending`, `migrated`, `wrappedKey`), set by the steps of [[F54 Post-quantum vault key]].
 - **Three questions were answered by combinations of them, in three files.** Which key opens a file (`Store.decrypt`, `store.go`), whether a secret may be saved (`Store.seal`, `store.go`) and whether the passphrase may change (`changePassphrase`, `vault.go`) each read their own mix of flags, which `migrate.go` (`commitNewKey`, `holdKeyCopy`, `openKeyCopy`, `restoreUpgrade`) set by assigning several fields at once.
 - **The store parsed age headers.** `hasStanza` looked for the `X25519`, `mlkem768x25519` and `scrypt` stanza names in a file's header, age knowledge outside `internal/crypto`.
 
@@ -72,7 +72,7 @@ Built on the branch `refactor/vault-key-set`, on top of `refactor/upgrade-report
 
 ## Verification
 - [x] `go test -race -shuffle=on -timeout 10m ./...`, `go vet` and `golangci-lint` (v2.15.0, `run` and `fmt --diff`) pass
-- [x] DESIGN (`crypto/vault.go`, `store.go`, `vault.go`, `migrate.go`, the new `keyset.go`, the layout tree)
+- [x] DESIGN (`crypto/vault.go`, `store.go`, `vault.go`, `migrate.go`, the new `keyset.go`, the layout tree), README (the file tree, the crypto and store test lists), [[Architecture Overview]], a follow-up line in [[F54 Post-quantum vault key]]
 - [ ] Independent code review
 - [ ] Merged into `main`
 

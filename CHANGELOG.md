@@ -10,7 +10,7 @@ All notable changes to vlt are documented here. The format follows
 - The macOS package is built on macOS 26 (was macOS 15). It still runs on macOS 13 or later.
 
 ### Fixed
-- Importing a file no longer runs at the same time as saving or deleting a secret. Like a second save or delete, an import (or replacing a secret with an imported file) asked for while one of them runs is refused, and the status bar asks you to wait for it to finish; so is a save or delete asked for while an import runs.
+- Importing a file no longer runs at the same time as saving or deleting a secret, or another import. Like a second save or delete, an import (or replacing a secret with an imported file) asked for while one of them runs is refused, and the status bar says "Please wait for the current operation to finish"; choose the file again once it has. A save or delete asked for while an import runs is refused the same way.
 
 ## [0.5.0] - 2026-12-14
 

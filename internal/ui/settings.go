@@ -24,6 +24,8 @@ type vaultChanger interface {
 	// ChangePassphrase reports, through store.ChangeOf, whether the
 	// passphrase changed.
 	ChangePassphrase(ctx context.Context, oldPass, newPass string) error
+	// CopyTo copies the vault to dest, a new or empty location or a copy
+	// of this vault stopped part-way, which it finishes.
 	CopyTo(ctx context.Context, dest string) error
 }
 

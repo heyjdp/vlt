@@ -21,6 +21,11 @@ import (
 // secret, each refusal an *store.ExistsError holding what is there, names
 // trimmed and groups labelled in place, and fresh copies handed out. Its
 // methods may be called from any goroutine.
+//
+// It is not the store elsewhere, so a test must not rely on these: Update
+// on a damaged file returns ErrSecretNotFound (the store returns the read
+// or decrypt error), Update doesn't validate the name, and a refused
+// Create doesn't stamp ModifiedAt (the store seals before writing).
 type fakeSecrets struct {
 	mu sync.Mutex
 	// order is the files in the order they were first written; held their
