@@ -166,36 +166,33 @@ func (fo *FileOps) askGroup(f importedFile) {
 // already there, so asking needs no second read of the vault. Like a save
 // or delete it is a secret change: one already running refuses it.
 func (fo *FileOps) importSecret(secret *store.Secret, f importedFile) {
-	fo.vault.create(secret, secretChange{failed: func(err error) {
-		var exists *store.ExistsError
-		if errors.As(err, &exists) {
-			fo.askReplace(secret, exists, f)
-			return
-		}
-		showError(fo.window, fmt.Sprintf("Couldn't import %q", secret.Name), err)
-	}}, func() { fo.importDone(secret, f) })
+	fo.vault.create(secret, secretChange{
+		taken: func(t fileTaken) { fo.askReplace(secret, t, f) },
+		failed: func(err error) {
+			showError(fo.window, fmt.Sprintf("Couldn't import %q", secret.Name), err)
+		},
+	}, func() { fo.importDone(secret, f) })
 }
 
 // askReplace asks before overwriting the secret that holds an import's
 // file. If that file can't be read, or is held by a differently named
 // secret (same SecretID), replacing is refused and the user is told why.
 // The replace is a secret change: one already running refuses it.
-func (fo *FileOps) askReplace(secret *store.Secret, exists *store.ExistsError, f importedFile) {
-	existing := exists.Existing
-	if existing == nil {
+func (fo *FileOps) askReplace(secret *store.Secret, t fileTaken, f importedFile) {
+	switch t.by {
+	case takenUnreadable:
 		showError(fo.window,
 			fmt.Sprintf("Couldn't import %q: the file already stored under that name in group %q can't be read", secret.Name, secret.Group),
-			fmt.Errorf("%w. vlt leaves that file alone; rename the file and import again", exists.ReadErr))
+			fmt.Errorf("%w. vlt leaves that file alone; rename the file and import again", t.readErr))
 		return
-	}
-	if existing.Name != secret.Name {
+	case takenByOtherName:
 		showError(fo.window, fmt.Sprintf("Couldn't import %q", secret.Name),
-			fmt.Errorf("its filename is already used by %q in group %q; rename the file and import again", existing.Name, secret.Group))
+			fmt.Errorf("its filename is already used by %q in group %q; rename the file and import again", t.holder.Name, secret.Group))
 		return
 	}
 	fo.ops.confirm(&question{
 		title:   "Secret already exists",
-		message: fmt.Sprintf("A %s secret named %q already exists in group %q.\nReplace it with the imported file?", existing.Type, secret.Name, secret.Group),
+		message: fmt.Sprintf("A %s secret named %q already exists in group %q.\nReplace it with the imported file?", t.holder.Type, secret.Name, secret.Group),
 	}, func() {
 		fo.vault.update(secret, secretChange{doing: fmt.Sprintf("Couldn't replace %q", secret.Name)},
 			func() { fo.importDone(secret, f) })

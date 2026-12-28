@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -423,9 +422,10 @@ func (dv *DetailView) showFileDetail(secret *store.Secret) {
 // punctuation, is reported.
 func (dv *DetailView) saveSecret(secret *store.Secret, isNew bool, btn *widget.Button, commit func()) {
 	c := secretChange{
+		doing:    saveDoing,
 		progress: "Saving…",
 		control:  btn,
-		failed:   func(err error) { dv.saveFailed(secret, isNew, err) },
+		taken:    func(t fileTaken) { dv.saveRefused(secret, isNew, t) },
 	}
 	saved := func() {
 		commit()
@@ -445,20 +445,21 @@ func (dv *DetailView) saveSecret(secret *store.Secret, isNew bool, btn *widget.B
 	dv.vault.update(secret, c, saved)
 }
 
-// saveFailed says why secret wasn't saved.
-func (dv *DetailView) saveFailed(secret *store.Secret, isNew bool, err error) {
-	const doing = "Couldn't save the secret"
-	var exists *store.ExistsError
+// saveDoing leads the message when a save fails.
+const saveDoing = "Couldn't save the secret"
+
+// saveRefused says why secret wasn't saved, its file being taken: a new
+// secret's name is in use; an existing secret's file is now held by
+// another (another copy of vlt replaced it).
+func (dv *DetailView) saveRefused(secret *store.Secret, isNew bool, t fileTaken) {
 	switch {
-	case errors.Is(err, store.ErrSecretExists) && isNew:
-		showError(dv.window, doing, fmt.Errorf("a secret named %q (or one whose name differs only in case or punctuation) already exists in group %q; choose a different name",
+	case isNew:
+		showError(dv.window, saveDoing, fmt.Errorf("a secret named %q (or one whose name differs only in case or punctuation) already exists in group %q; choose a different name",
 			secret.Name, secret.Group))
-	case errors.As(err, &exists) && exists.Existing != nil:
-		showError(dv.window, fmt.Sprintf("%s: its file is now held by the secret %q", doing, exists.Existing.Name), nil)
-	case errors.Is(err, store.ErrSecretExists):
-		showError(dv.window, doing+": its file is now held by a different secret", err)
+	case t.holder != nil:
+		showError(dv.window, fmt.Sprintf("%s: its file is now held by the secret %q", saveDoing, t.holder.Name), nil)
 	default:
-		showError(dv.window, doing, err)
+		showError(dv.window, saveDoing+": its file is now held by a different secret", t.err)
 	}
 }
 
