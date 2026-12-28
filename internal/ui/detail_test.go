@@ -193,22 +193,37 @@ func TestDetailView_NewSecretUsesTheExistingGroupSpelling(t *testing.T) {
 // Saving a secret whose file another copy of vlt has since given to a
 // differently named secret says which secret now holds it.
 func TestDetailView_SaveOverAFileNowHeldByAnotherSecretNamesIt(t *testing.T) {
-	f := openOnly(t, testutil.PasswordSecret("GitHub Key", "x", "work"))
-	other, err := store.Open(t.Context(), f.dir, testPassphrase, quietLog(), testKDF)
-	if err != nil {
+	f := newFakeView(t, testutil.PasswordSecret("GitHub Key", "x", "work"))
+	f.selectRow(0)
+	// Another copy of vlt replaces it.
+	if err := f.fake.Delete(t.Context(), "GitHub Key", "work"); err != nil {
 		t.Fatal(err)
 	}
-	defer other.Close()
-	if err := other.Delete(t.Context(), "GitHub Key", "work"); err != nil {
-		t.Fatal(err)
-	}
-	if err := other.Create(t.Context(), testutil.PasswordSecret("github-key", "y", "work")); err != nil {
+	if err := f.fake.Create(t.Context(), testutil.PasswordSecret("github-key", "y", "work")); err != nil {
 		t.Fatal(err)
 	}
 
 	test.Tap(findButton(f.panel(), "Save"))
 
 	want := `Couldn't save the secret: its file is now held by the secret "github-key"`
+	if text := dialogText(t, f.window); !strings.Contains(text, want) {
+		t.Fatalf("error dialog says %q, want %q", text, want)
+	}
+}
+
+// A new secret whose name is taken in its group, even by a name that
+// differs only in case or punctuation, is refused with a request for
+// another name.
+func TestDetailView_NewSecretWithATakenNameAsksForAnother(t *testing.T) {
+	f := newFakeView(t, testutil.PasswordSecret("GitHub Key", "x", "work"))
+	f.tap(t, "Add Password")
+	e := formEntries(f.view.detail) // name, value, tags, notes
+	e[0].SetText("github-key")
+	e[1].SetText("y")
+	findType[*widget.SelectEntry](f.panel()).SetText("work")
+	f.tap(t, "Save")
+
+	want := `Couldn't save the secret: a secret named "github-key" (or one whose name differs only in case or punctuation) already exists in group "work"; choose a different name`
 	if text := dialogText(t, f.window); !strings.Contains(text, want) {
 		t.Fatalf("error dialog says %q, want %q", text, want)
 	}

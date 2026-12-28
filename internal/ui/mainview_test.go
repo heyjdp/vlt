@@ -21,9 +21,12 @@ import (
 // runs inline unless held (see hold), its timers fire only by hand, its
 // clock is set by the test, and its file choosers are scripted.
 type viewFixture struct {
-	view   *mainView
+	view *mainView
+	// store and dir are the vault newView made; fake is the vault
+	// newFakeView made instead.
 	store  *store.Store
 	dir    string
+	fake   *fakeSecrets
 	window fyne.Window
 	clip   fyne.Clipboard
 	status *widget.Label
@@ -55,7 +58,6 @@ func newHeldView(t *testing.T, secrets ...*store.Secret) (*viewFixture, *queue) 
 
 func buildView(t *testing.T, held *queue, secrets ...*store.Secret) *viewFixture {
 	t.Helper()
-	a := test.NewTempApp(t)
 	dir := t.TempDir()
 	newVaultWith(t, dir, secrets...)
 	s, err := store.Open(context.Background(), dir, testPassphrase, quietLog(), testKDF)
@@ -63,11 +65,21 @@ func buildView(t *testing.T, held *queue, secrets ...*store.Secret) *viewFixture
 		t.Fatal(err)
 	}
 	t.Cleanup(s.Close)
+	f := assembleView(t, held, s, s, dir)
+	f.store, f.dir = s, dir
+	return f
+}
+
+// assembleView builds a main view over secrets, whose Settings change the
+// vault through vault and propose dir as its location.
+func assembleView(t *testing.T, held *queue, secrets secretStore, vault vaultChanger, dir string) *viewFixture {
+	t.Helper()
+	a := test.NewTempApp(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 
 	f := &viewFixture{
-		store: s, dir: dir, window: test.NewTempWindow(t, nil), clip: a.Clipboard(),
+		window: test.NewTempWindow(t, nil), clip: a.Clipboard(),
 		status: widget.NewLabel(""), pick: &scriptedPicker{}, timers: &fakeClock{},
 		clock: &clockAt{t: time.Now().UTC()}, held: held, cancel: cancel,
 	}
@@ -82,11 +94,11 @@ func buildView(t *testing.T, held *queue, secrets ...*store.Secret) *viewFixture
 	ops := newOperations(f.window, run, f.status, reportActivity, nil, nil, f.pick)
 	clipboard := newClipboardClearer(f.clip, f.status, func() time.Duration { return 30 * time.Second }, f.timers.factory)
 	f.view = newMainView(&mainViewDeps{
-		window: f.window, store: s, ops: ops, copy: clipboard.Copy, status: f.status, log: quietLog(),
+		window: f.window, store: secrets, ops: ops, copy: clipboard.Copy, status: f.status, log: quietLog(),
 		timers: f.timers.factory, now: f.clock.now, activity: reportActivity, footer: widget.NewLabel(""),
 		lock: f.lock,
 		settings: func() *SettingsScreen {
-			return NewSettingsScreen(f.window, settingsAt(a, dir), s, f.status, quietLog(), ops)
+			return NewSettingsScreen(f.window, settingsAt(a, dir), vault, f.status, quietLog(), ops)
 		},
 	})
 	f.window.SetContent(f.view.content())
@@ -138,58 +150,58 @@ func (f *viewFixture) importFile(t *testing.T, r fyne.URIReadCloser) {
 }
 
 func TestMainView_ShowsTheVaultsSecrets(t *testing.T) {
-	f := newView(t, testutil.PasswordSecret("gh", "x", "work"), testutil.PasswordSecret("bank", "y", "personal"))
+	f := newFakeView(t, testutil.PasswordSecret("gh", "x", "work"), testutil.PasswordSecret("bank", "y", "personal"))
 	if got := len(f.listed()); got != 2 {
 		t.Fatalf("expected 2 secrets in the list, got %d", got)
 	}
-	f.selectRow(0)
+	f.selectRow(1)
 	if f.shown() == nil || f.shown().Name != "bank" {
 		t.Fatalf("selecting a row should show its secret, got %+v", f.shown())
 	}
 }
 
 func TestMainView_SaveFromListSelectionUpdatesList(t *testing.T) {
-	f := newView(t, testutil.PasswordSecret("gh", "old", "work"))
+	f := newFakeView(t, testutil.PasswordSecret("gh", "old", "work"))
 	f.selectRow(0)
 	formEntries(f.view.detail)[1].SetText("new")
 	f.tap(t, "Save")
 
-	if f.listed()[0].Value != "new" {
-		t.Fatal("saving a secret selected from the list should update the list")
+	if f.listed()[0].Value != "new" || f.fake.get("gh", "work").Value != "new" {
+		t.Fatal("saving a secret selected from the list should save it and update the list")
 	}
 }
 
 func TestMainView_SaveNewSecretAddsItToList(t *testing.T) {
-	f := newView(t)
+	f := newFakeView(t)
 	f.tap(t, "Add Password")
 	e := formEntries(f.view.detail) // name, value, tags, notes
 	e[0].SetText("new-one")
 	e[1].SetText("v")
 	f.tap(t, "Save")
 
-	if len(f.listed()) != 1 || f.listed()[0].Name != "new-one" {
+	if f.fake.count() != 1 || len(f.listed()) != 1 || f.listed()[0].Name != "new-one" {
 		t.Fatalf("a newly created secret should be added to the list, got %d entries", len(f.listed()))
 	}
 }
 
 func TestMainView_DeleteRemovesSecretFromList(t *testing.T) {
-	f := newView(t, testutil.PasswordSecret("gone", "v", "work"), testutil.PasswordSecret("kept", "v", "work"))
+	f := newFakeView(t, testutil.PasswordSecret("gone", "v", "work"), testutil.PasswordSecret("kept", "v", "work"))
 	f.selectRow(0)
 	f.tap(t, "Delete")
 	test.Tap(dialogButton(t, f.window, "Yes"))
 
-	if len(f.listed()) != 1 || f.listed()[0].Name != "kept" {
+	if f.fake.get("gone", "work") != nil || len(f.listed()) != 1 || f.listed()[0].Name != "kept" {
 		t.Fatalf("deleted secret should leave the list, got %d entries", len(f.listed()))
 	}
 }
 
 func TestMainView_ImportAddsSecretToList(t *testing.T) {
-	f := newView(t)
+	f := newFakeView(t)
 	f.importFile(t, &fakeURIReader{Reader: strings.NewReader("x"), uri: storage.NewFileURI("/tmp/id_rsa")})
 	test.Type(dialogEntry(t, f.window), "keys")
 	test.Tap(dialogButton(t, f.window, "Import"))
 
-	if len(f.listed()) != 1 || f.listed()[0].Name != "id_rsa" {
+	if f.fake.get("id_rsa", "keys") == nil || len(f.listed()) != 1 || f.listed()[0].Name != "id_rsa" {
 		t.Fatal("an imported file should be added to the list")
 	}
 }

@@ -9,6 +9,9 @@ All notable changes to vlt are documented here. The format follows
 - Built with Fyne 2.8.5 (was 2.8.4). It fixes a flaw in Windows notifications that could run PowerShell code (GHSA-558x-h934-5rwc); vlt sends no notifications, so it was not exposed.
 - The macOS package is built on macOS 26 (was macOS 15). It still runs on macOS 13 or later.
 
+### Fixed
+- Importing a file no longer runs at the same time as saving or deleting a secret. Like a second save or delete, an import (or replacing a secret with an imported file) asked for while one of them runs is refused, and the status bar asks you to wait for it to finish; so is a save or delete asked for while an import runs.
+
 ## [0.5.0] - 2026-12-14
 
 ### Added

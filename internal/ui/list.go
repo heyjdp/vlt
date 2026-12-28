@@ -22,11 +22,11 @@ import (
 // in the background (see Refresh).
 type SecretList struct {
 	window fyne.Window
-	store  *store.Store
+	// vault loads the open vault's secrets.
+	vault *vaultSecrets
 	// show shows the secret selected in the list (in the detail panel).
 	show func(*store.Secret)
 	log  *slog.Logger
-	run  runner
 
 	searchEntry *widget.Entry
 	list        *widget.List
@@ -56,16 +56,15 @@ type SecretList struct {
 	reselecting bool
 }
 
-// newSecretList creates the main view's secret browser over d.store; its
-// loads run on d.ops' runner, so a lock drops their results. show is called
-// with the secret the user selects.
-func newSecretList(d *mainViewDeps, show func(*store.Secret)) *SecretList {
+// newSecretList creates the main view's secret browser over vault, which
+// loads on the session's runner, so a lock drops the result. show is
+// called with the secret the user selects.
+func newSecretList(d *mainViewDeps, vault *vaultSecrets, show func(*store.Secret)) *SecretList {
 	sl := &SecretList{
 		window: d.window,
-		store:  d.store,
+		vault:  vault,
 		show:   show,
 		log:    d.log,
-		run:    d.ops.run,
 	}
 
 	sl.searchEntry = widget.NewEntry()
@@ -204,8 +203,8 @@ func (sl *SecretList) Content() *fyne.Container {
 	return sl.content
 }
 
-// Refresh reloads all secrets from the store in the background, using the
-// runner's session context (Lock cancels it), and updates the list when
+// Refresh reloads all secrets from the vault in the background, using the
+// session's context (Lock cancels it), and updates the list when
 // done. Saves and deletes applied while the load is in flight are replayed
 // onto its result, because the load may have read the vault before them.
 func (sl *SecretList) Refresh() {
@@ -214,29 +213,27 @@ func (sl *SecretList) Refresh() {
 	// One load at a time: a second would drop the first's replay queue,
 	// and could then overwrite saves made since with what it read before.
 	sl.retry.Disable()
-	background(sl.run,
-		sl.store.Contents,
-		func(c store.Contents, err error) {
-			replay := sl.replay
-			sl.loading, sl.replay = false, nil
-			sl.retry.Enable()
-			if err != nil {
-				sl.log.Error("failed to list secrets", "err", err)
-				sl.showNotice(errorMessage("Couldn't load the vault", err), sl.retry)
-				return
-			}
-			sl.unreadable = c.Unreadable
-			if len(c.Unreadable) == 0 {
-				sl.notice.Hide()
-			} else {
-				sl.showNotice(unreadableText(c.Unreadable), sl.details)
-			}
-			sl.secrets = c.Secrets
-			for _, op := range replay {
-				op()
-			}
-			sl.filter(sl.searchEntry.Text)
-		})
+	sl.vault.load(func(c store.Contents, err error) {
+		replay := sl.replay
+		sl.loading, sl.replay = false, nil
+		sl.retry.Enable()
+		if err != nil {
+			sl.log.Error("failed to list secrets", "err", err)
+			sl.showNotice(errorMessage("Couldn't load the vault", err), sl.retry)
+			return
+		}
+		sl.unreadable = c.Unreadable
+		if len(c.Unreadable) == 0 {
+			sl.notice.Hide()
+		} else {
+			sl.showNotice(unreadableText(c.Unreadable), sl.details)
+		}
+		sl.secrets = c.Secrets
+		for _, op := range replay {
+			op()
+		}
+		sl.filter(sl.searchEntry.Text)
+	})
 }
 
 // Upsert adds a saved secret to the list, or replaces the entry stored at

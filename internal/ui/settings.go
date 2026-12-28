@@ -44,13 +44,14 @@ type SettingsScreen struct {
 	content *fyne.Container
 }
 
-// NewSettingsScreen creates a settings panel. Changes go to settings, which
-// saves them; a new vault location is only proposed, and the app commits it
-// once a vault is opened or created there.
+// NewSettingsScreen creates a settings panel for the open vault, which it
+// changes through vault (a *store.Store, or a test's fake). Changes go to
+// settings, which saves them; a new vault location is only proposed, and
+// the app commits it once a vault is opened or created there.
 func NewSettingsScreen(
 	window fyne.Window,
 	settings *Settings,
-	s *store.Store,
+	vault vaultChanger,
 	statusBar *widget.Label,
 	log *slog.Logger,
 	ops *operations,
@@ -58,7 +59,7 @@ func NewSettingsScreen(
 	ss := &SettingsScreen{
 		window:    window,
 		settings:  settings,
-		store:     s,
+		store:     vault,
 		log:       log,
 		statusBar: statusBar,
 		ops:       ops,
