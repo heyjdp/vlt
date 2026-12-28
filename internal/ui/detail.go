@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -18,15 +17,17 @@ import (
 )
 
 // DetailView displays and edits a secret's details. Its methods must be
-// called on the Fyne main goroutine; store calls run in the background.
+// called on the Fyne main goroutine; saves and deletes run in the
+// background, through vault.
 type DetailView struct {
 	window fyne.Window
-	store  *store.Store
+	// vault saves and deletes secrets.
+	vault *vaultSecrets
 	// copyValue copies a secret value to the clipboard (with auto-clear).
 	copyValue func(string)
 	statusBar *widget.Label
 	log       *slog.Logger
-	// ops runs saves and deletes, and asks before deleting.
+	// ops asks before deleting.
 	ops *operations
 	// groups, onSaved, onDeleted, export and onRender connect the panel to
 	// the rest of the main view (see detailHooks).
@@ -68,13 +69,14 @@ type detailHooks struct {
 	rendered func(fyne.CanvasObject)
 }
 
-// newDetailView creates the main view's detail panel over d.store. Its
-// saves and deletes run through d.ops, its copy buttons go through d.copy,
-// and its one-time codes tick on d.timers by d.now.
-func newDetailView(d *mainViewDeps, h detailHooks) *DetailView {
+// newDetailView creates the main view's detail panel. Its saves and
+// deletes go through vault, it asks before deleting through d.ops, its
+// copy buttons go through d.copy, and its one-time codes tick on d.timers
+// by d.now.
+func newDetailView(d *mainViewDeps, vault *vaultSecrets, h detailHooks) *DetailView {
 	dv := &DetailView{
 		window:    d.window,
-		store:     d.store,
+		vault:     vault,
 		copyValue: d.copy,
 		statusBar: d.status,
 		log:       d.log,
@@ -420,29 +422,27 @@ func (dv *DetailView) showFileDetail(secret *store.Secret) {
 // already used in the group, including one that differs only in case or
 // punctuation, is reported.
 func (dv *DetailView) saveSecret(secret *store.Secret, isNew bool, btn *widget.Button, commit func()) {
-	start(dv.ops, &operation{
-		kind:     opSecretChange,
+	c := secretChange{
 		progress: "Saving…",
 		control:  btn,
 		failed:   func(err error) { dv.saveFailed(secret, isNew, err) },
-	},
-		func(ctx context.Context) (none, error) {
-			if isNew {
-				return none{}, dv.store.Create(ctx, secret)
-			}
-			return none{}, dv.store.Update(ctx, secret)
-		},
-		func(none) {
-			commit()
-			dv.log.Info("secret saved via UI", "name", secret.Name, "created", isNew)
-			dv.statusBar.SetText("Saved: " + secret.Name)
-			if dv.onSaved != nil {
-				dv.onSaved(secret)
-			}
-			if isNew {
-				dv.ShowSecret(secret)
-			}
-		})
+	}
+	saved := func() {
+		commit()
+		dv.log.Info("secret saved via UI", "name", secret.Name, "created", isNew)
+		dv.statusBar.SetText("Saved: " + secret.Name)
+		if dv.onSaved != nil {
+			dv.onSaved(secret)
+		}
+		if isNew {
+			dv.ShowSecret(secret)
+		}
+	}
+	if isNew {
+		dv.vault.create(secret, c, saved)
+		return
+	}
+	dv.vault.update(secret, c, saved)
 }
 
 // saveFailed says why secret wasn't saved.
@@ -476,24 +476,20 @@ func (dv *DetailView) confirmDelete(secret *store.Secret) {
 // list's *Secret may be rewritten by a save completing meanwhile.
 func (dv *DetailView) deleteSecret(secret *store.Secret) {
 	deleted := &store.Secret{Name: secret.Name, Group: secret.Group}
-	start(dv.ops, &operation{kind: opSecretChange, doing: "Couldn't delete the secret"},
-		func(ctx context.Context) (none, error) {
-			return none{}, dv.store.Delete(ctx, deleted.Name, deleted.Group)
-		},
-		func(none) {
-			dv.log.Info("secret deleted via UI", "name", deleted.Name)
-			dv.statusBar.SetText("Deleted: " + deleted.Name)
-			// Only clear the panel if it still shows the deleted secret; the
-			// user may have moved on while the delete ran.
-			if dv.current != nil && dv.current.ID() == deleted.ID() {
-				dv.current = nil
-				dv.setObjects(emptyState(theme.DeleteIcon(), "Secret deleted",
-					"Choose another secret from the list."))
-			}
-			if dv.onDeleted != nil {
-				dv.onDeleted(deleted)
-			}
-		})
+	dv.vault.remove(deleted.Name, deleted.Group, secretChange{doing: "Couldn't delete the secret"}, func() {
+		dv.log.Info("secret deleted via UI", "name", deleted.Name)
+		dv.statusBar.SetText("Deleted: " + deleted.Name)
+		// Only clear the panel if it still shows the deleted secret; the
+		// user may have moved on while the delete ran.
+		if dv.current != nil && dv.current.ID() == deleted.ID() {
+			dv.current = nil
+			dv.setObjects(emptyState(theme.DeleteIcon(), "Secret deleted",
+				"Choose another secret from the list."))
+		}
+		if dv.onDeleted != nil {
+			dv.onDeleted(deleted)
+		}
+	})
 }
 
 // parseTags splits a comma-separated string into tags, trimming whitespace

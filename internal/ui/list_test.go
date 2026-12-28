@@ -308,8 +308,8 @@ func TestUnreadableText(t *testing.T) {
 // that gives it its secrets; work runs on run.
 func listOver(t *testing.T, run runner) *SecretList {
 	t.Helper()
-	return newSecretList(&mainViewDeps{window: test.NewTempWindow(t, nil), log: quietLog(), ops: testOps(t, run)},
-		func(*store.Secret) {})
+	d := &mainViewDeps{window: test.NewTempWindow(t, nil), log: quietLog(), ops: testOps(t, run)}
+	return newSecretList(d, newVaultSecrets(nil, d.ops), func(*store.Secret) {})
 }
 
 // Nothing shows under the list until a load says something.

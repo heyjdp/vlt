@@ -28,28 +28,31 @@ import (
 // maxFileSize is the largest file that can be imported: 10 MiB.
 const maxFileSize = 10 * 1024 * 1024
 
-// FileOps handles file import and export operations. Store calls run in the
-// background, through the session's operations.
+// FileOps handles file import and export operations. Reading, decoding and
+// writing files run in the background, through the session's operations;
+// an imported secret is saved through the open vault's secrets.
 type FileOps struct {
-	window     fyne.Window
-	vaultStore *store.Store
-	log        *slog.Logger
-	ops        *operations
-	groups     func() []string
-	onSaved    func(*store.Secret)
+	window fyne.Window
+	// vault saves imported secrets.
+	vault   *vaultSecrets
+	log     *slog.Logger
+	ops     *operations
+	groups  func() []string
+	onSaved func(*store.Secret)
 }
 
-// newFileOps creates the main view's file import and export over d.store,
-// run through d.ops. groups supplies group suggestions and onSaved is called
-// with each imported secret.
-func newFileOps(d *mainViewDeps, groups func() []string, onSaved func(*store.Secret)) *FileOps {
+// newFileOps creates the main view's file import and export: files are
+// read, decoded and written through d.ops, and imports saved to vault.
+// groups supplies group suggestions and onSaved is called with each
+// imported secret.
+func newFileOps(d *mainViewDeps, vault *vaultSecrets, groups func() []string, onSaved func(*store.Secret)) *FileOps {
 	return &FileOps{
-		window:     d.window,
-		vaultStore: d.store,
-		log:        d.log,
-		ops:        d.ops,
-		groups:     groups,
-		onSaved:    onSaved,
+		window:  d.window,
+		vault:   vault,
+		log:     d.log,
+		ops:     d.ops,
+		groups:  groups,
+		onSaved: onSaved,
 	}
 }
 
@@ -163,16 +166,14 @@ func (fo *FileOps) askGroup(f importedFile) {
 // already there, so asking needs no second read of the vault. Like a save
 // or delete it is a secret change: one already running refuses it.
 func (fo *FileOps) importSecret(secret *store.Secret, f importedFile) {
-	start(fo.ops, &operation{kind: opSecretChange, failed: func(err error) {
+	fo.vault.create(secret, secretChange{failed: func(err error) {
 		var exists *store.ExistsError
 		if errors.As(err, &exists) {
 			fo.askReplace(secret, exists, f)
 			return
 		}
 		showError(fo.window, fmt.Sprintf("Couldn't import %q", secret.Name), err)
-	}},
-		func(ctx context.Context) (none, error) { return none{}, fo.vaultStore.Create(ctx, secret) },
-		func(none) { fo.importDone(secret, f) })
+	}}, func() { fo.importDone(secret, f) })
 }
 
 // askReplace asks before overwriting the secret that holds an import's
@@ -196,9 +197,8 @@ func (fo *FileOps) askReplace(secret *store.Secret, exists *store.ExistsError, f
 		title:   "Secret already exists",
 		message: fmt.Sprintf("A %s secret named %q already exists in group %q.\nReplace it with the imported file?", existing.Type, secret.Name, secret.Group),
 	}, func() {
-		start(fo.ops, &operation{kind: opSecretChange, doing: fmt.Sprintf("Couldn't replace %q", secret.Name)},
-			func(ctx context.Context) (none, error) { return none{}, fo.vaultStore.Update(ctx, secret) },
-			func(none) { fo.importDone(secret, f) })
+		fo.vault.update(secret, secretChange{doing: fmt.Sprintf("Couldn't replace %q", secret.Name)},
+			func() { fo.importDone(secret, f) })
 	})
 }
 
