@@ -141,13 +141,13 @@ func TestOpen_UpgradesAFormat2VaultToAPostQuantumKey(t *testing.T) {
 
 	var derivations int
 	s := openAt(t, dir, withKDFCounter(&derivations))
-	if !s.id.PostQuantum() {
+	if !s.keys.vault.PostQuantum() {
 		t.Fatal("the opened vault still uses its legacy key")
 	}
 	if derivations != 2 {
 		t.Errorf("upgrade ran %d scrypt derivations; want 2 (unlock, wrap the new key)", derivations)
 	}
-	if skipped := s.SkippedFiles(); len(skipped) != 0 {
+	if skipped := s.UpgradeReport().Skipped; len(skipped) != 0 {
 		t.Errorf("skipped %v", skipped)
 	}
 	assertReadable(t, s, "a", "b", "c")
@@ -179,7 +179,7 @@ func TestOpen_LeavesAFormat2VaultOpenElsewhereForLater(t *testing.T) {
 	if _, elsewhere := s.OpenElsewhere(); !elsewhere {
 		t.Fatal("the vault should be reported open elsewhere")
 	}
-	if s.id.PostQuantum() {
+	if s.keys.vault.PostQuantum() {
 		t.Fatal("a vault open elsewhere must not be upgraded")
 	}
 	if after, _ := os.ReadFile(filepath.Join(dir, rels[0])); !bytes.Equal(before, after) {
@@ -238,7 +238,7 @@ func TestOpen_AnUpgradeStoppedBeforeItsCommitIsMadeAgain(t *testing.T) {
 	s := openAt(t, dir)
 	assertReadable(t, s, "a", "b")
 	assertPostQuantum(t, dir, rels)
-	if mustPublicKey(t, s.id) == mustPublicKey(t, abandoned) {
+	if mustPublicKey(t, s.keys.vault) == mustPublicKey(t, abandoned) {
 		t.Error("the upgrade should start again with a key of its own")
 	}
 }
@@ -282,7 +282,7 @@ func TestOpen_AnUpgradeStoppedJustAfterItsCommitIsFinished(t *testing.T) {
 	s := openAt(t, dir)
 	assertReadable(t, s, "a", "b")
 	assertPostQuantum(t, dir, rels)
-	if mustPublicKey(t, s.id) != mustPublicKey(t, newKey) {
+	if mustPublicKey(t, s.keys.vault) != mustPublicKey(t, newKey) {
 		t.Error("the committed key was replaced")
 	}
 }
@@ -307,7 +307,7 @@ func TestOpen_FinishesAFormat1MigrationAnEarlierVltBeganAndUpgradesItAtTheNextUn
 	}
 
 	s := openAt(t, dir)
-	if skipped := s.SkippedFiles(); len(skipped) != 0 {
+	if skipped := s.UpgradeReport().Skipped; len(skipped) != 0 {
 		t.Errorf("skipped %v", skipped)
 	}
 	for _, name := range []string{"a", "b", "c"} {
@@ -317,14 +317,14 @@ func TestOpen_FinishesAFormat1MigrationAnEarlierVltBeganAndUpgradesItAtTheNextUn
 	}
 	// The older copy may still be finishing the same migration, and would
 	// write its key back: the upgrade waits for the next unlock.
-	if s.id.PostQuantum() {
+	if s.keys.vault.PostQuantum() {
 		t.Fatal("the upgrade should wait for the next unlock")
 	}
 	s.Close()
 	<-s.Closed()
 
 	again := openAt(t, dir)
-	if !again.id.PostQuantum() {
+	if !again.keys.vault.PostQuantum() {
 		t.Fatal("the next unlock should upgrade")
 	}
 	assertPostQuantum(t, dir, []string{"work/a.age", "work/b.age", "work/c.age"})
@@ -336,7 +336,7 @@ func TestOpen_MigratesAFormat1VaultStraightToAPostQuantumKey(t *testing.T) {
 	writeLegacy(t, dir, "a", "b")
 
 	s := openAt(t, dir)
-	if !s.id.PostQuantum() {
+	if !s.keys.vault.PostQuantum() {
 		t.Fatal("a migrated format-1 vault should have a post-quantum key")
 	}
 	assertPostQuantum(t, dir, []string{"work/a.age", "work/b.age"})
@@ -410,7 +410,7 @@ func TestOpen_SavesByACopyStillHoldingTheOldKeyStayReadable(t *testing.T) {
 	older := New(legacyKeyOf(t, dir), dir, quiet())
 
 	upgraded := openAt(t, dir)
-	if !upgraded.id.PostQuantum() {
+	if !upgraded.keys.vault.PostQuantum() {
 		t.Fatal("the vault was not upgraded")
 	}
 	if err := older.Create(context.Background(), &Secret{Version: 1, Type: TypePassword, Name: "late", Group: "work", Value: "pw-late"}); err != nil {
@@ -475,7 +475,7 @@ func TestChangePassphrase_RemovesAClaimHoldingTheKeyUnderTheOldPassphrase(t *tes
 	s := openAt(t, dir)
 	// An upgrade that couldn't remove its claim after the commit leaves the
 	// vault key wrapped to the passphrase of the time.
-	claim, err := crypto.WrapIdentity(internalPass, s.id, 10)
+	claim, err := crypto.WrapIdentity(internalPass, s.keys.vault, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -503,7 +503,7 @@ func TestUpgrade_NeverReplacesAnUpgradeAnotherCopyFinished(t *testing.T) {
 		t.Fatal(err)
 	}
 	other := openAt(t, dir)
-	theirs := mustPublicKey(t, other.id)
+	theirs := mustPublicKey(t, other.keys.vault)
 	other.Close()
 	<-other.Closed()
 
@@ -511,14 +511,14 @@ func TestUpgrade_NeverReplacesAnUpgradeAnotherCopyFinished(t *testing.T) {
 	if err := slow.upgradeKey(context.Background(), internalPass); err != nil {
 		t.Fatal(err)
 	}
-	if slow.id.PostQuantum() {
+	if slow.keys.vault.PostQuantum() {
 		t.Error("this copy made an upgrade of its own")
 	}
 	slow.Close()
 	<-slow.Closed()
 
 	s := openAt(t, dir)
-	if mustPublicKey(t, s.id) != theirs {
+	if mustPublicKey(t, s.keys.vault) != theirs {
 		t.Fatal("the other copy's upgrade was replaced")
 	}
 	assertReadable(t, s, "a", "b")
@@ -558,7 +558,7 @@ func TestOpen_AnOlderCopysPassphraseChangeBeforeTheCommitIsKept(t *testing.T) {
 	}
 	defer s.Close()
 	assertReadable(t, s, "a", "b")
-	if !s.id.PostQuantum() {
+	if !s.keys.vault.PostQuantum() {
 		t.Error("the vault should be upgraded under the new passphrase")
 	}
 	for _, rel := range rels {

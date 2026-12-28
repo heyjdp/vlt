@@ -53,8 +53,8 @@ func TestOpen_WithTheEarlierPassphraseSavesOnceTheUpgradeIsBack(t *testing.T) {
 	revert(t, dir, oldKey, "their-passphrase", false)
 
 	s := openAt(t, dir)
-	if !s.id.PostQuantum() || s.UpgradeUndone() {
-		t.Fatalf("setup: upgrade put back %v, reported undone %v; want it put back", s.id.PostQuantum(), s.UpgradeUndone())
+	if !s.keys.vault.PostQuantum() || s.UpgradeReport().Undone() {
+		t.Fatalf("setup: upgrade put back %v, reported undone %v; want it put back", s.keys.vault.PostQuantum(), s.UpgradeReport().Undone())
 	}
 	if err := s.Create(context.Background(), &Secret{Version: 1, Type: TypePassword, Name: "d", Group: "work", Value: "pw-d"}); err != nil {
 		t.Fatalf("Create after the upgrade was put back = %v; want it saved", err)
@@ -72,21 +72,21 @@ func TestOpen_WithTheEarlierPassphraseSavesOnceTheUpgradeIsBack(t *testing.T) {
 // When openKeyCopy's Store finds a secret its retired key can't read, it
 // leaves vlt.age alone, and says so: the upgrade is reported undone, and a
 // passphrase change is refused as ErrUpgradeUndone, not as a put-back
-// still pending. (Killed mutant: not setting s.undone on that refusal.)
+// still pending. (Killed mutant: not setting s.keys.undone on that refusal.)
 func TestOpen_WithTheEarlierPassphraseReportsTheUpgradeUndoneOverAnotherX25519Key(t *testing.T) {
 	t.Parallel()
 	const theirPass = "their-new-passphrase"
 	dir, keyBefore := withForeignSecret(t, theirPass)
 
 	s := openAt(t, dir)
-	if s.id.PostQuantum() {
+	if s.keys.vault.PostQuantum() {
 		t.Fatal("the upgrade was put back over another X25519 key")
 	}
-	if !s.UpgradeUndone() {
-		t.Error("UpgradeUndone = false; want true: the upgrade can't be put back")
+	if !s.UpgradeReport().Undone() {
+		t.Error("Undone = false; want true: the upgrade can't be put back")
 	}
-	if got := s.UpgradeBlockedBy(); got == "" || !strings.HasPrefix(got, "work/") {
-		t.Errorf("UpgradeBlockedBy = %q; want the secret file on the other key", got)
+	if got := s.UpgradeReport().BlockedBy; got == "" || !strings.HasPrefix(got, "work/") {
+		t.Errorf("BlockedBy = %q; want the secret file on the other key", got)
 	}
 	if err := s.ChangePassphrase(context.Background(), internalPass, "a-new-passphrase"); !errors.Is(err, ErrUpgradeUndone) || ChangeOf(err) != Unchanged {
 		t.Errorf("ChangePassphrase = %v; want ErrUpgradeUndone, unchanged", err)
@@ -151,7 +151,7 @@ func TestOpen_WithTheEarlierPassphraseDoesntPutTheUpgradeBackOverSecretsItCouldn
 
 			var tries atomic.Int32
 			s := openAt(t, dir, withFS(func(f vaultFS) vaultFS { return tc.wrap(f, &tries) }))
-			putBack := s.id.PostQuantum()
+			putBack := s.keys.vault.PostQuantum()
 			s.Close()
 			<-s.Closed()
 			if tries.Load() == 0 {
@@ -180,8 +180,8 @@ func TestOpen_PutsAVerifiedUpgradeBackDespiteASecretOnAForeignX25519Key(t *testi
 	writeSecretsTo(t, dir, foreign, "z")
 
 	s := openAt(t, dir)
-	if !s.id.PostQuantum() || s.UpgradeUndone() {
-		t.Errorf("upgrade put back %v, reported undone %v; want it put back", s.id.PostQuantum(), s.UpgradeUndone())
+	if !s.keys.vault.PostQuantum() || s.UpgradeReport().Undone() {
+		t.Errorf("upgrade put back %v, reported undone %v; want it put back", s.keys.vault.PostQuantum(), s.UpgradeReport().Undone())
 	}
 	assertReadable(t, s, "a", "b", "c")
 }
@@ -211,12 +211,12 @@ func TestChangePassphrase_OnTheOldKeyReportsMaybeChangedOverAnUpgradeCommittedMe
 				t.Errorf("the other copy's Open: %v", err)
 				return
 			}
-			upgraded.Store(b.id.PostQuantum())
+			upgraded.Store(b.keys.vault.PostQuantum())
 			b.Close()
 			<-b.Closed()
 		}}
 	}))
-	if a.id.PostQuantum() {
+	if a.keys.vault.PostQuantum() {
 		t.Fatal("setup: A upgraded; the scenario needs it on the X25519 key")
 	}
 

@@ -33,10 +33,11 @@ type mainView struct {
 // mainViewDeps is what a main view is built from.
 type mainViewDeps struct {
 	window fyne.Window
-	// store is the open vault.
-	store *store.Store
+	// store is the open vault's secrets: a *store.Store, or a test's fake.
+	store secretStore
 	// ops are the session's operations. Saves, deletes, imports and exports
-	// run through them, and the list loads on their runner, so a result
+	// run through them (saves, deletes and imports through the view's
+	// vaultSecrets), and the list loads on their runner, so a result
 	// arriving after a lock is dropped. The view owns them: wipe ends them.
 	ops *operations
 	// copy puts a secret value on the clipboard, which clears it later.
@@ -60,18 +61,21 @@ type mainViewDeps struct {
 func utcNow() time.Time { return time.Now().UTC() }
 
 // newMainView builds the main view for the open vault d.store and starts
-// loading its secrets in the background.
+// loading its secrets in the background. The list, the detail panel and
+// file operations share one vaultSecrets over d.store and d.ops, so every
+// change to a secret runs one at a time.
 func newMainView(d *mainViewDeps) *mainView {
 	mv := &mainView{ops: d.ops, settings: d.settings, tracker: newActivityTracker(d.activity)}
-	mv.list = newSecretList(d, func(s *store.Secret) { mv.detail.ShowSecret(s) })
-	mv.detail = newDetailView(d, detailHooks{
+	vault := newVaultSecrets(d.store, d.ops)
+	mv.list = newSecretList(d, vault, func(s *store.Secret) { mv.detail.ShowSecret(s) })
+	mv.detail = newDetailView(d, vault, detailHooks{
 		groups:   mv.list.Groups,
 		saved:    mv.list.Upsert,
 		deleted:  mv.list.Remove,
 		export:   func(s *store.Secret) { mv.files.ExportFile(s) },
 		rendered: mv.rendered,
 	})
-	mv.files = newFileOps(d, mv.list.Groups, mv.imported)
+	mv.files = newFileOps(d, vault, mv.list.Groups, mv.imported)
 
 	split := container.NewHSplit(mv.list.Content(), mv.detail.Panel())
 	split.SetOffset(0.32)

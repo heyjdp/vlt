@@ -18,7 +18,7 @@ import (
 // claim, which would stop older copies unlocking meanwhile). A later unlock
 // that reads the file puts the upgrade back. (Mutants: holdKeyCopy's read
 // error falling through to the lost-file path; upgradeKey without its
-// `case s.pqKey != nil`.)
+// `case s.keys.pqKey != nil`.)
 func TestOpen_AnUnreadableRetiredKeyLeavesTheUpgradeForALaterUnlock(t *testing.T) {
 	t.Parallel()
 	dir, oldKey := upgradedVault(t)
@@ -36,14 +36,14 @@ func TestOpen_AnUnreadableRetiredKeyLeavesTheUpgradeForALaterUnlock(t *testing.T
 	if tries.Load() == 0 {
 		t.Fatal("setup: vlt.retired.age was never read")
 	}
-	if s.id.PostQuantum() {
+	if s.keys.vault.PostQuantum() {
 		t.Error("the upgrade was put back although vlt.retired.age couldn't be read")
 	}
 	// Every secret reads (with both keys), so nothing is to be reported:
 	// the dialog for an undone upgrade would send the user to another
 	// passphrase.
-	if s.UpgradeUndone() {
-		t.Errorf("UpgradeUndone = true (reason %d); want false: the upgrade is only postponed", s.UpgradeUndoneReason())
+	if s.UpgradeReport().Undone() {
+		t.Errorf("Undone = true (reason %d); want false: the upgrade is only postponed", s.UpgradeReport().Reason)
 	}
 	assertReadable(t, s, "a", "b", "c")
 	s.Close()
@@ -65,27 +65,27 @@ func TestOpen_AnUnreadableRetiredKeyLeavesTheUpgradeForALaterUnlock(t *testing.T
 	}
 
 	again := openAt(t, dir)
-	if !again.id.PostQuantum() || again.UpgradeUndone() {
-		t.Errorf("the next unlock: upgrade put back %v, reported undone %v; want it put back", again.id.PostQuantum(), again.UpgradeUndone())
+	if !again.keys.vault.PostQuantum() || again.UpgradeReport().Undone() {
+		t.Errorf("the next unlock: upgrade put back %v, reported undone %v; want it put back", again.keys.vault.PostQuantum(), again.UpgradeReport().Undone())
 	}
 	assertReadable(t, again, "a", "b", "c")
 	assertRetiredHolds(t, dir, oldKey)
 }
 
 // openKeyCopy's Store that won't put the upgrade back because a secret is
-// on another X25519 key reports why: UndoneOtherKey, as UpgradeBlockedBy
-// says, not NotUndone while UpgradeUndone is true. (Mutant: restoreUpgrade
-// setting s.undone and s.undoneBy but not s.undoneWhy.)
-func TestUpgradeUndoneReason_IsOtherKeyWhenASecretBlocksPuttingTheUpgradeBack(t *testing.T) {
+// on another X25519 key reports why: UndoneOtherKey, as BlockedBy
+// says, not NotUndone while Undone is true. (Mutant: restoreUpgrade
+// setting s.keys.undone and s.keys.undoneBy but not s.keys.undoneWhy.)
+func TestUpgradeReport_ReasonIsOtherKeyWhenASecretBlocksPuttingTheUpgradeBack(t *testing.T) {
 	t.Parallel()
 	dir, _ := withForeignSecret(t, "their-new-passphrase")
 
 	s := openAt(t, dir)
-	if s.UpgradeBlockedBy() == "" {
+	if s.UpgradeReport().BlockedBy == "" {
 		t.Fatal("setup: no secret blocks putting the upgrade back")
 	}
-	if !s.UpgradeUndone() || s.UpgradeUndoneReason() != UndoneOtherKey {
-		t.Errorf("UpgradeUndone = %v, reason %d; want true, UndoneOtherKey", s.UpgradeUndone(), s.UpgradeUndoneReason())
+	if !s.UpgradeReport().Undone() || s.UpgradeReport().Reason != UndoneOtherKey {
+		t.Errorf("Undone = %v, reason %d; want true, UndoneOtherKey", s.UpgradeReport().Undone(), s.UpgradeReport().Reason)
 	}
 }
 
@@ -116,14 +116,14 @@ func TestUpgrade_AnUpgradeThatCantKeepTheOldKeyKeepsItsKeyCopyForAnotherCopyThat
 				t.Errorf("the other copy's Open: %v", err)
 				return
 			}
-			if !x.id.PostQuantum() {
+			if !x.keys.vault.PostQuantum() {
 				t.Error("setup: the other copy didn't put B's key in vlt.age")
 			}
 			x.Close()
 			<-x.Closed()
 		}}
 	}))
-	if b.id.PostQuantum() {
+	if b.keys.vault.PostQuantum() {
 		t.Fatal("setup: B committed; the scenario needs it to abandon")
 	}
 	b.Close()

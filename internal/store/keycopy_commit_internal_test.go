@@ -51,7 +51,7 @@ func TestChangePassphrase_AfterACommitThatMayHaveFailedTheOldPassphraseOpensNoth
 	writeFormat2(t, dir, "a")
 	var failed atomic.Bool
 	s := openAt(t, dir, withFS(func(f vaultFS) vaultFS { return firstKeySwapFails{vaultFS: f, failed: &failed} }))
-	if s.id.PostQuantum() {
+	if s.keys.vault.PostQuantum() {
 		t.Fatal("the upgrade committed although vlt.age couldn't be replaced")
 	}
 	if !exists(t, filepath.Join(dir, keyCopyFile)) {
@@ -131,14 +131,14 @@ func TestUpgrade_AnAbandonedCommitDoesntReplaceTheOldKeyAnotherCopysUpgradeKept(
 				t.Errorf("the other copy's Open: %v", err)
 				return
 			}
-			if !b.id.PostQuantum() {
+			if !b.keys.vault.PostQuantum() {
 				t.Error("the other copy didn't upgrade; the scenario needs it to")
 			}
 			b.Close()
 			<-b.Closed()
 		}}
 	}))
-	if a.id.PostQuantum() {
+	if a.keys.vault.PostQuantum() {
 		t.Fatal("both copies committed an upgrade")
 	}
 	// A, on the old key, saves as it goes on; an older copy would too.
@@ -149,12 +149,12 @@ func TestUpgrade_AnAbandonedCommitDoesntReplaceTheOldKeyAnotherCopysUpgradeKept(
 	<-a.Closed()
 
 	fresh := openAt(t, dir)
-	if !fresh.id.PostQuantum() {
+	if !fresh.keys.vault.PostQuantum() {
 		t.Fatal("the vault isn't on the other copy's post-quantum key")
 	}
-	if fresh.retired == nil {
+	if fresh.keys.retired == nil {
 		t.Errorf("%s no longer opens with the vault key: the abandoned commit replaced it", retiredFile)
-	} else if mustPublicKey(t, fresh.retired) != mustPublicKey(t, oldKey) {
+	} else if mustPublicKey(t, fresh.keys.retired) != mustPublicKey(t, oldKey) {
 		t.Errorf("%s holds another key than the old one", retiredFile)
 	}
 	if _, err := fresh.Get(context.Background(), "d", "work"); err != nil {

@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -202,4 +203,29 @@ func names(secrets []*store.Secret) []string {
 		out[i] = s.Group + "/" + s.Name
 	}
 	return out
+}
+
+// A vault folder that can't be listed fails Contents, so the list shows
+// the error rather than an empty vault. (The ui's load-error test runs on
+// a fake since F58; this keeps the store's half.)
+func TestStore_Contents_FailsWhenTheVaultFolderCannotBeListed(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs Unix folder permissions that apply to this user")
+	}
+	t.Parallel()
+
+	s := newTestStore(t)
+	ctx := context.Background()
+	if err := s.Create(ctx, testutil.PasswordSecret("key", "pw", "work")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(s.Dir(), 0o300); err != nil { // can't be listed
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(s.Dir(), 0o700) })
+
+	got, err := s.Contents(ctx)
+	if !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("Contents = %v secrets, err %v; want a permission error", len(got.Secrets), err)
+	}
 }

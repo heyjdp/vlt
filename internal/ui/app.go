@@ -329,7 +329,7 @@ func (a *App) onCreate(passphrase string) {
 func (a *App) showOutcome(o openOutcome, showError func(string)) {
 	switch o.kind {
 	case vaultOpened:
-		a.unlocked(o.ctx, o.store)
+		a.unlocked(o.ctx, o.store, o.store.UpgradeReport())
 	case vaultWaiting:
 		a.askOpenAnyway(o.holder)
 	case waitTimedOut:
@@ -441,9 +441,10 @@ func inUseMessage(l *store.LockInfo) string {
 }
 
 // unlocked switches to the main view for the vault s, opened or newly
-// created, on which the session has begun with context ctx. It runs on the
-// main goroutine.
-func (a *App) unlocked(ctx context.Context, s *store.Store) {
+// created, on which the session has begun with context ctx, and tells what
+// its format upgrade did, or couldn't do (upgrade). It runs on the main
+// goroutine.
+func (a *App) unlocked(ctx context.Context, s *store.Store, upgrade store.UpgradeReport) {
 	a.unlockScreen, a.createScreen = nil, nil
 	a.log.Info("vault unlocked", "dir", a.settings.Vault().String())
 	a.settings.CommitVault()
@@ -457,13 +458,21 @@ func (a *App) unlocked(ctx context.Context, s *store.Store) {
 
 	a.announceRelease()
 
-	if s.UpgradeUndone() {
-		dialog.ShowInformation("Some secrets can't be read", upgradeUndoneMessage(s.UpgradeUndoneReason(), s.UpgradeBlockedBy()), a.window)
+	a.showUpgradeReport(upgrade)
+}
+
+// showUpgradeReport tells, in a dialog, what the vault's format upgrade
+// couldn't do when it was opened: put back an upgrade an older copy of
+// vlt undid, or migrate every legacy file. It shows nothing for the zero
+// report.
+func (a *App) showUpgradeReport(r store.UpgradeReport) {
+	if r.Undone() {
+		dialog.ShowInformation("Some secrets can't be read", upgradeUndoneMessage(r), a.window)
 	}
-	if skipped := s.SkippedFiles(); len(skipped) > 0 {
+	if len(r.Skipped) > 0 {
 		dialog.ShowInformation("Some secrets were not migrated",
 			fmt.Sprintf("%d file(s) could not be decrypted with this passphrase and were left untouched:\n%s",
-				len(skipped), strings.Join(skipped, "\n")),
+				len(r.Skipped), strings.Join(r.Skipped, "\n")),
 			a.window)
 	}
 }
@@ -622,22 +631,22 @@ func (a *App) hideLockWarning() {
 
 // upgradeUndoneMessage explains a vault whose upgrade to a post-quantum key
 // an older copy of vlt undid, and that this unlock can't put back, for the
-// reason why; blocked, if not "", is the secret file on another key that
-// stopped it.
-func upgradeUndoneMessage(why store.UndoneReason, blocked string) string {
+// report's Reason, naming the secret file that stopped it (BlockedBy) when
+// there is one.
+func upgradeUndoneMessage(r store.UpgradeReport) string {
 	const undone = "An older copy of vlt undid this vault's upgrade to a post-quantum key. " +
 		"Some secrets can't be read with this passphrase, and the passphrase can't be changed for now.\n\n"
 	switch {
-	case blocked != "":
-		return undone + "vlt won't put the upgrade back, because " + blocked + " is encrypted to a key the upgrade didn't replace, " +
+	case r.BlockedBy != "":
+		return undone + "vlt won't put the upgrade back, because " + r.BlockedBy + " is encrypted to a key the upgrade didn't replace, " +
 			"which only the vault key file may still hold. To read it, unlock with the passphrase the vault key file takes now " +
 			"and copy that secret out. If it isn't one of this vault's secrets, move the file out of the vault folder, " +
 			"then lock the vault and unlock it with this passphrase again."
-	case why == store.UndoneNoRetiredKey:
+	case r.Reason == store.UndoneNoRetiredKey:
 		return undone + "vlt.retired.age, which holds the vault's previous key, is missing or can't be read: restore it from a backup " +
 			"to read every secret with this passphrase. Until then, secrets on the previous key can be read by unlocking " +
 			"with the passphrase the vault key file takes now."
-	case why == store.UndoneOtherKey:
+	case r.Reason == store.UndoneOtherKey:
 		return undone + "The vault key file holds a key the upgrade didn't replace, so vlt won't replace it. " +
 			"Quit older copies of vlt; secrets on that key can be read by unlocking with this passphrase."
 	default:

@@ -39,7 +39,7 @@ func TestOpen_ADamagedFileDoesntStopTheUpgradeBeingPutBackForever(t *testing.T) 
 
 	for unlock := 1; unlock <= 2; unlock++ {
 		s := openAt(t, dir) // the passphrase from before the older copy's change
-		putBack, undone := s.id.PostQuantum(), s.UpgradeUndone()
+		putBack, undone := s.keys.vault.PostQuantum(), s.UpgradeReport().Undone()
 		s.Close()
 		<-s.Closed()
 		if !putBack || undone {
@@ -95,14 +95,14 @@ func TestChangePassphrase_OnTheOldKeyIsUncertainWhenTheKeyCopyCantBeStated(t *te
 				t.Errorf("the other copy's Open: %v", err)
 				return
 			}
-			if !b.id.PostQuantum() {
+			if !b.keys.vault.PostQuantum() {
 				t.Error("the other copy didn't upgrade; the scenario needs it to")
 			}
 			b.Close()
 			<-b.Closed()
 		}}
 	}))
-	if a.id.PostQuantum() {
+	if a.keys.vault.PostQuantum() {
 		t.Fatal("A upgraded; the scenario needs it on the X25519 key")
 	}
 

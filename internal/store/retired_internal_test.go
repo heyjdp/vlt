@@ -245,7 +245,7 @@ func TestZeroKey_AlsoZeroesTheRetiredKey(t *testing.T) {
 			if _, err := s.Get(context.Background(), "late", "work"); err == nil {
 				t.Fatal("a locked Store still reads a file on the old key")
 			}
-			if _, err := s.retired.PublicKey(); !errors.Is(err, crypto.ErrIdentityZeroed) {
+			if _, err := s.keys.retired.PublicKey(); !errors.Is(err, crypto.ErrIdentityZeroed) {
 				t.Fatalf("retired key not zeroed: %v", err)
 			}
 		})

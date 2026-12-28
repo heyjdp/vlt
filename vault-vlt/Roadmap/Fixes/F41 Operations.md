@@ -56,6 +56,8 @@ created: 2026-11-11
 - Verification found one window left: a lock after the export's decode finished but before its result was delivered dropped the decoded bytes unwiped. `startOwned` (on `backgroundOwned`) takes a `release` for a dropped result; the export passes `crypto.Wipe` (`TestOperations_StartOwned_ReleasesAResultDroppedAtTheLock`). It also added `pickFolder` tests for a failed chooser and an answer after the lock.
 - Adapted tests (they reached removed internals): export and import flows, the lock-wipes-export hygiene test, the dialog-activity test, the update tests' runner swap (`setRunner`), and components built with a runner now take operations.
 
+Later, [[F58 Vault secrets module]] made imports (and replacing a secret with an imported file) `opSecretChange`, so they no longer overlap saves and deletes.
+
 ## Acceptance criteria
 - [x] One module runs operations with progress, one re-entry policy, activity and error wording
 - [x] Confirmations and file choosers go through it; the choosers sit behind a seam with two adapters

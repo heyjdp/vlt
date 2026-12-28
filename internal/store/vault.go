@@ -1,13 +1,13 @@
 package store
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"slices"
 	"syscall"
 
 	"github.com/heyjdp/vlt/internal/crypto"
@@ -287,7 +287,7 @@ func create(fsys vaultFS, loc Location, passphrase string, log *slog.Logger, o o
 // fails Open only if ctx is cancelled. A copy of the new key is kept in
 // vlt.keycopy.age, so that an older copy of vlt that puts the old key
 // back in vlt.age is undone, as migrate.go describes (see
-// Store.UpgradeUndone). A legacy format-1 vault is migrated
+// Store.UpgradeReport). A legacy format-1 vault is migrated
 // in place first, costing about one scrypt per secret, once; an
 // interrupted one is resumed, and one that fails fails Open. Open returns
 // ErrWrongPassphrase if the
@@ -364,7 +364,7 @@ func open(ctx context.Context, fsys vaultFS, loc Location, passphrase string, lo
 		s.wrappedKey = data
 		switch {
 		case id.PostQuantum():
-			s.retired = loadRetired(fsys, id, log)
+			s.keys.holdRetired(loadRetired(fsys, id, log))
 			s.rewritePending = format.Rewrite
 		default:
 			keyCopy, err := readOptional(fsys, keyCopyFile)
@@ -383,7 +383,7 @@ func open(ctx context.Context, fsys vaultFS, loc Location, passphrase string, lo
 			// vlt.json is missing or stale (lost, or not copied, or an
 			// upgrade stopped just after its commit); restore it. After an
 			// upgrade, a rewrite may be left to do.
-			s.rewritePending = s.rewritePending || s.retired != nil
+			s.rewritePending = s.rewritePending || s.keys.hasRetired()
 			if err := s.writeFormatMarker(); err != nil {
 				s.ZeroKey()
 				return nil, fmt.Errorf("store.Open: %w", err)
@@ -452,7 +452,7 @@ func openWithoutKeyFile(ctx context.Context, fsys vaultFS, loc Location, passphr
 		if err != nil {
 			return nil, fmt.Errorf("store.Open: %w", err)
 		}
-		if !encryptedToPassphrase(data) {
+		if !crypto.RecipientsOf(data).Passphrase {
 			continue // a format-2 or 3 secret, encrypted to a vault key
 		}
 		passphraseFiles++
@@ -478,21 +478,6 @@ func openWithoutKeyFile(ctx context.Context, fsys vaultFS, loc Location, passphr
 		return nil, fmt.Errorf("store.Open %q: %w", loc, ErrKeyMissing)
 	}
 	return nil, fmt.Errorf("store.Open: %w", ErrWrongPassphrase)
-}
-
-// encryptedToPassphrase reports whether an age file has a scrypt
-// (passphrase) recipient stanza in its header, as format-1 secrets do.
-// Secrets encrypted to a vault key have only that key's stanza: X25519
-// (format 2) or mlkem768x25519 (format 3).
-func encryptedToPassphrase(data []byte) bool {
-	return hasStanza(data, "scrypt")
-}
-
-// hasStanza reports whether an age file's header has a recipient stanza of
-// the given type.
-func hasStanza(data []byte, typ string) bool {
-	header, _, _ := bytes.Cut(data, []byte("\n---"))
-	return bytes.Contains(header, []byte("\n-> "+typ+" "))
 }
 
 // Change says how a change to the vault ended (see ChangeOf). The zero
@@ -573,11 +558,8 @@ func (s *Store) ChangePassphrase(ctx context.Context, oldPass, newPass string) e
 // changePassphrase is ChangePassphrase's work. A vault key zeroed meanwhile
 // is ErrClosed.
 func (s *Store) changePassphrase(ctx context.Context, oldPass, newPass string) error {
-	switch {
-	case s.undone:
-		return ErrUpgradeUndone
-	case s.restoreKey != nil:
-		return errRestorePending
+	if err := s.keys.mayChangePassphrase(); err != nil {
+		return err
 	}
 	data, err := s.fs.ReadFile(keyFile)
 	if err != nil {
@@ -590,7 +572,7 @@ func (s *Store) changePassphrase(ctx context.Context, oldPass, newPass string) e
 	}
 	defer current.Zero()
 
-	same, err := sameKey(current, s.id)
+	same, err := sameKey(current, s.keys.vault)
 	if err != nil {
 		return closedIfZeroed(err)
 	}
@@ -598,7 +580,7 @@ func (s *Store) changePassphrase(ctx context.Context, oldPass, newPass string) e
 		return errors.New("vlt.age does not hold this vault's key")
 	}
 
-	wrapped, err := s.opts.wrap(newPass, s.id)
+	wrapped, err := s.opts.wrap(newPass, s.keys.vault)
 	if err != nil {
 		return closedIfZeroed(err)
 	}
@@ -621,7 +603,7 @@ func (s *Store) changePassphrase(ctx context.Context, oldPass, newPass string) e
 	// A claim left by an upgrade that stopped after its commit holds the
 	// vault key wrapped to the old passphrase; it must not outlive it.
 	s.removeStaleClaim()
-	if s.id.PostQuantum() {
+	if s.keys.postQuantum() {
 		// Nothing removes a key copy, and an upgrade starts only from an
 		// X25519 key, so none can appear after moveKeyCopy looked.
 		return nil
@@ -646,7 +628,7 @@ var ErrUpgradedMeanwhile = errors.New("another copy of vlt may have upgraded the
 
 // errRestorePending refuses a passphrase change, and a save that would use
 // a key vlt.age doesn't hold, while an upgrade's key is still to be written
-// back to vlt.age (see Store.restoreKey).
+// back to vlt.age (see keySet.restoreKey).
 var errRestorePending = errors.New("the vault's upgrade to a post-quantum key isn't finished; quit older copies of vlt, lock the vault, unlock it again and try again")
 
 // errKeyFileChanged refuses a passphrase change when vlt.age changed while
@@ -666,12 +648,7 @@ func closedIfZeroed(err error) error {
 // storage: the Store can no longer read or write secrets. Close is still
 // needed to release the lock file and the connection.
 func (s *Store) ZeroKey() {
-	s.id.Zero()
-	for _, key := range []*crypto.Identity{s.retired, s.pqKey} {
-		if key != nil {
-			key.Zero()
-		}
-	}
+	s.keys.zero()
 }
 
 // Close zeroes the vault key at once, then releases the vault's lock file
@@ -702,24 +679,8 @@ func (s *Store) Closed() <-chan struct{} {
 	return s.closed
 }
 
-// SkippedFiles lists legacy secret files, relative to the vault directory,
-// that could not be decrypted with the passphrase during migration and were
-// left untouched.
-func (s *Store) SkippedFiles() []string {
-	return s.skipped
-}
-
-// UpgradeUndone reports that an older copy of vlt (0.1 to 0.3) put the
-// vault's previous key back in vlt.age after this version upgraded it to a
-// post-quantum key, and this Store can't put the upgrade back: some
-// secrets can't be read (ErrUpgradeUndone), and the passphrase can't be
-// changed. See ErrUpgradeUndone for how to recover them.
-func (s *Store) UpgradeUndone() bool {
-	return s.undone
-}
-
 // UndoneReason says why a Store can't put back an upgrade an older copy of
-// vlt undid (see Store.UpgradeUndone).
+// vlt undid (see UpgradeReport).
 type UndoneReason int
 
 const (
@@ -736,25 +697,42 @@ const (
 	UndoneNoRetiredKey
 	// UndoneOtherKey means vlt.age holds an X25519 key other than the one the
 	// upgrade replaced, or a secret is encrypted to one (see
-	// UpgradeBlockedBy), which only vlt.age may still hold.
+	// UpgradeReport.BlockedBy), which only vlt.age may still hold.
 	UndoneOtherKey
 )
 
-// UpgradeUndoneReason says why UpgradeUndone is true, or NotUndone.
-func (s *Store) UpgradeUndoneReason() UndoneReason {
-	if !s.undone {
-		return NotUndone
-	}
-	return s.undoneWhy
+// UpgradeReport says what the format upgrade did, or couldn't do, when a
+// Store was opened. The zero value reports nothing to tell.
+type UpgradeReport struct {
+	// Skipped lists legacy secret files, relative to the vault, that a
+	// format-1 migration could not decrypt with the passphrase and left
+	// untouched.
+	Skipped []string
+	// Reason is NotUndone, or why this Store can't put back the vault's
+	// upgrade to a post-quantum key, which an older copy of vlt (0.1 to
+	// 0.3) undid by putting the previous key back in vlt.age. While it is
+	// undone, some secrets can't be read (ErrUpgradeUndone) and the
+	// passphrase can't be changed.
+	Reason UndoneReason
+	// BlockedBy is, when Reason is UndoneOtherKey because a secret file is
+	// encrypted to an X25519 key other than the one the upgrade replaced,
+	// that file, relative to the vault; otherwise "". vlt won't put the
+	// upgrade back over vlt.age, which may be the only file holding that
+	// key.
+	BlockedBy string
 }
 
-// UpgradeBlockedBy returns, when the upgrade is undone because a secret
-// file is encrypted to an X25519 key other than the one the upgrade
-// replaced, that file, relative to the vault; otherwise "". vlt won't put
-// the upgrade back over vlt.age, which may be the only file holding that
-// key.
-func (s *Store) UpgradeBlockedBy() string {
-	return s.undoneBy
+// Undone reports whether the upgrade is undone (Reason isn't NotUndone).
+func (r UpgradeReport) Undone() bool {
+	return r.Reason != NotUndone
+}
+
+// UpgradeReport returns what the format upgrade did, or couldn't do, when
+// s was opened.
+func (s *Store) UpgradeReport() UpgradeReport {
+	r := UpgradeReport{Skipped: slices.Clone(s.skipped)}
+	r.Reason, r.BlockedBy = s.keys.undoneStatus()
+	return r
 }
 
 // loadRetired returns the vault's previous key, kept in vlt.retired.age
@@ -814,7 +792,7 @@ func readMarker(fsys vaultFS) (formatMarker, error) {
 // key: 3, or 2 for a legacy key that upgradeKey has yet to replace; and
 // whether an upgrade has secrets left to rewrite.
 func (s *Store) writeFormatMarker() error {
-	data, err := json.Marshal(formatMarker{Format: formatOf(s.id), Rewrite: s.rewritePending && s.id.PostQuantum()})
+	data, err := json.Marshal(formatMarker{Format: formatOf(s.keys.vault), Rewrite: s.rewritePending && s.keys.postQuantum()})
 	if err != nil {
 		return fmt.Errorf("marshal format marker: %w", err)
 	}

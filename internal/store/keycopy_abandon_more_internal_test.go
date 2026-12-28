@@ -51,7 +51,7 @@ func TestUpgrade_AnAbandonedCommitLeavesAKeyCopyAnotherCopyReplaced(t *testing.T
 	if !ran.Load() {
 		t.Fatal("setup: the upgrade never wrote its key copy")
 	}
-	if s.id.PostQuantum() {
+	if s.keys.vault.PostQuantum() {
 		t.Fatal("setup: the upgrade committed; the scenario needs it abandoned")
 	}
 	if !bytes.Equal(fileBytes(t, filepath.Join(dir, keyCopyFile)), theirs) {
@@ -105,7 +105,7 @@ func TestUpgrade_AnUpgradeWhoseVltAgeWriteMayHaveLandedKeepsItsKeyCopy(t *testin
 	if !ran.Load() {
 		t.Fatal("setup: the upgrade never wrote vlt.age")
 	}
-	if s.id.PostQuantum() {
+	if s.keys.vault.PostQuantum() {
 		t.Fatal("setup: the upgrade committed; the scenario needs it abandoned")
 	}
 	s.Close()
@@ -115,8 +115,8 @@ func TestUpgrade_AnUpgradeWhoseVltAgeWriteMayHaveLandedKeepsItsKeyCopy(t *testin
 	}
 
 	again := openAt(t, dir)
-	if !again.id.PostQuantum() || again.UpgradeUndone() {
-		t.Errorf("the next unlock: post-quantum %v, reported undone %v; want the upgrade put back", again.id.PostQuantum(), again.UpgradeUndone())
+	if !again.keys.vault.PostQuantum() || again.UpgradeReport().Undone() {
+		t.Errorf("the next unlock: post-quantum %v, reported undone %v; want the upgrade put back", again.keys.vault.PostQuantum(), again.UpgradeReport().Undone())
 	}
 	assertReadable(t, again, "a", "b")
 }

@@ -50,7 +50,7 @@ func TestChangePassphrase_ReCheckDoesntUndoAnotherCopysLaterChange(t *testing.T)
 			changed.Store(true)
 		}}
 	}))
-	if !s.id.PostQuantum() {
+	if !s.keys.vault.PostQuantum() {
 		t.Fatal("setup: S isn't on the post-quantum key")
 	}
 	err := s.ChangePassphrase(context.Background(), internalPass, passS)

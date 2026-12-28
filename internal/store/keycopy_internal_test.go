@@ -22,7 +22,7 @@ func upgradedVault(t *testing.T) (string, *crypto.Identity) {
 	writeFormat2(t, dir, "a", "b")
 	oldKey := legacyKeyOf(t, dir)
 	s := openAt(t, dir)
-	if !s.id.PostQuantum() {
+	if !s.keys.vault.PostQuantum() {
 		t.Fatal("the vault was not upgraded")
 	}
 	if err := s.Create(context.Background(), &Secret{Version: 1, Type: TypePassword, Name: "c", Group: "work", Value: "pw-c"}); err != nil {
@@ -97,10 +97,10 @@ func TestOpen_RecoversAnUpgradeAnOlderCopyUndidWithTheSamePassphrase(t *testing.
 
 	s := openAt(t, dir)
 	assertReadable(t, s, "a", "b", "c")
-	if !s.id.PostQuantum() {
+	if !s.keys.vault.PostQuantum() {
 		t.Fatal("the vault key is not the post-quantum one")
 	}
-	if s.UpgradeUndone() {
+	if s.UpgradeReport().Undone() {
 		t.Error("a recovered upgrade is reported undone")
 	}
 	s.Close()
@@ -166,8 +166,8 @@ func TestOpen_AnUpgradeUndoneByAnOlderCopysPassphraseChangeIsReportedAndKept(t *
 	if err != nil {
 		t.Fatalf("the passphrase vlt.age now takes must open the vault: %v", err)
 	}
-	if !s.UpgradeUndone() || s.UpgradeUndoneReason() != UndoneOtherPassphrase {
-		t.Errorf("UpgradeUndone = %v, reason %d; want true, UndoneOtherPassphrase", s.UpgradeUndone(), s.UpgradeUndoneReason())
+	if !s.UpgradeReport().Undone() || s.UpgradeReport().Reason != UndoneOtherPassphrase {
+		t.Errorf("Undone = %v, reason %d; want true, UndoneOtherPassphrase", s.UpgradeReport().Undone(), s.UpgradeReport().Reason)
 	}
 	assertReadable(t, s, "d")
 	for _, name := range []string{"a", "b", "c"} {
@@ -191,7 +191,7 @@ func TestOpen_AnUpgradeUndoneByAnOlderCopysPassphraseChangeIsReportedAndKept(t *
 	// The passphrase from before that change recovers everything.
 	recovered := openAt(t, dir)
 	assertReadable(t, recovered, "a", "b", "c", "d")
-	if recovered.UpgradeUndone() {
+	if recovered.UpgradeReport().Undone() {
 		t.Error("the recovered vault is still reported undone")
 	}
 	recovered.Close()
@@ -239,7 +239,7 @@ func TestOpen_AnUpgradeStoppedAfterKeepingItsKeysIsFinishedWithThatKey(t *testin
 	}
 
 	s := openAt(t, dir)
-	if mustPublicKey(t, s.id) != mustPublicKey(t, newKey) {
+	if mustPublicKey(t, s.keys.vault) != mustPublicKey(t, newKey) {
 		t.Fatal("the upgrade was not finished with the key it kept")
 	}
 	assertReadable(t, s, "a", "b")
@@ -261,11 +261,11 @@ func TestOpen_AnUndoneUpgradeWithAnotherOldKeyIsLeftAlone(t *testing.T) {
 	revert(t, dir, other, internalPass, true)
 
 	s := openAt(t, dir)
-	if s.id.PostQuantum() {
+	if s.keys.vault.PostQuantum() {
 		t.Fatal("the upgrade was recovered over a key it didn't replace")
 	}
-	if s.UpgradeUndoneReason() != UndoneOtherKey {
-		t.Errorf("UpgradeUndoneReason = %d; want UndoneOtherKey", s.UpgradeUndoneReason())
+	if s.UpgradeReport().Reason != UndoneOtherKey {
+		t.Errorf("Reason = %d; want UndoneOtherKey", s.UpgradeReport().Reason)
 	}
 	s.Close()
 	<-s.Closed()
@@ -376,7 +376,7 @@ func TestOpen_DoesntPutAnUpgradeBackOverAVltAgeThatChangedSinceUnlock(t *testing
 	if got := fileBytes(t, filepath.Join(dir, keyFile)); !bytes.Equal(got, theirs) {
 		t.Fatal("the upgrade was put back over the older copy's vlt.age")
 	}
-	if s.id.PostQuantum() {
+	if s.keys.vault.PostQuantum() {
 		t.Error("the Store holds the new key, which vlt.age doesn't")
 	}
 	assertReadable(t, s, "a", "b", "c")
@@ -414,7 +414,7 @@ func TestOpen_RecoversAnUndoneUpgradeWhoseRetiredKeyWasLost(t *testing.T) {
 
 	s := openAt(t, dir)
 	assertReadable(t, s, "a", "b", "c", "d")
-	if s.UpgradeUndone() {
+	if s.UpgradeReport().Undone() {
 		t.Error("an upgrade that could be put back is reported undone")
 	}
 	s.Close()
@@ -439,7 +439,7 @@ func TestUpgrade_AKeySwapThatMayHaveFailedKeepsTheNewKeyForTheNextUnlock(t *test
 	dir := t.TempDir()
 	rels := writeFormat2(t, dir, "a")
 	s := openAt(t, dir, withFS(func(f vaultFS) vaultFS { return keySwapUncertain{f} }))
-	if s.id.PostQuantum() {
+	if s.keys.vault.PostQuantum() {
 		t.Fatal("the upgrade committed although vlt.age couldn't be replaced")
 	}
 	s.Close()
@@ -451,7 +451,7 @@ func TestUpgrade_AKeySwapThatMayHaveFailedKeepsTheNewKeyForTheNextUnlock(t *test
 	defer kept.Zero()
 
 	again := openAt(t, dir)
-	if mustPublicKey(t, again.id) != mustPublicKey(t, kept) {
+	if mustPublicKey(t, again.keys.vault) != mustPublicKey(t, kept) {
 		t.Error("the next unlock didn't finish the upgrade with the key it kept")
 	}
 	assertReadable(t, again, "a")
@@ -469,7 +469,7 @@ func TestUpgrade_AKeySwapThatFailedLeavesItsKeyCopyAndBlocksAPassphraseChangeUnt
 	writeFormat2(t, dir, "a")
 	var failed atomic.Bool
 	s := openAt(t, dir, withFS(func(f vaultFS) vaultFS { return keySwapFailsOnce{vaultFS: f, failed: &failed} }))
-	if s.id.PostQuantum() {
+	if s.keys.vault.PostQuantum() {
 		t.Fatal("the upgrade committed although vlt.age couldn't be replaced")
 	}
 	if err := s.ChangePassphrase(context.Background(), internalPass, "a-new-passphrase"); ChangeOf(err) != Unchanged || !errors.Is(err, errUpgradeUnderway) {
@@ -479,7 +479,7 @@ func TestUpgrade_AKeySwapThatFailedLeavesItsKeyCopyAndBlocksAPassphraseChangeUnt
 	<-s.Closed()
 
 	again := openAt(t, dir)
-	if !again.id.PostQuantum() {
+	if !again.keys.vault.PostQuantum() {
 		t.Fatal("the next unlock didn't finish the upgrade")
 	}
 	if err := again.ChangePassphrase(context.Background(), internalPass, "a-new-passphrase"); err != nil {
@@ -511,8 +511,8 @@ func TestGet_SaysTheUpgradeWasUndoneForASecretOnTheOldKeyItCantRead(t *testing.T
 	}
 
 	s := openAt(t, dir)
-	if !s.UpgradeUndone() || s.UpgradeUndoneReason() != UndoneNoRetiredKey {
-		t.Errorf("UpgradeUndone = %v, reason %d; want true, UndoneNoRetiredKey", s.UpgradeUndone(), s.UpgradeUndoneReason())
+	if !s.UpgradeReport().Undone() || s.UpgradeReport().Reason != UndoneNoRetiredKey {
+		t.Errorf("Undone = %v, reason %d; want true, UndoneNoRetiredKey", s.UpgradeReport().Undone(), s.UpgradeReport().Reason)
 	}
 	assertReadable(t, s, "a", "b", "c")
 	if _, err := s.Get(context.Background(), "d", "work"); !errors.Is(err, ErrUpgradeUndone) {
@@ -564,12 +564,12 @@ func TestOpen_PuttingAnUpgradeBackKeepsAKeyCopyRemovedMeanwhile(t *testing.T) {
 	}
 }
 
-func TestUpgradeUndoneReason_IsNotUndoneOnceTheUpgradeIsPutBack(t *testing.T) {
+func TestUpgradeReport_ReasonIsNotUndoneOnceTheUpgradeIsPutBack(t *testing.T) {
 	t.Parallel()
 	dir, oldKey := upgradedVault(t)
 	revert(t, dir, oldKey, internalPass, true)
 	s := openAt(t, dir)
-	if s.UpgradeUndone() || s.UpgradeUndoneReason() != NotUndone {
-		t.Errorf("UpgradeUndone = %v, reason %d; want false, NotUndone", s.UpgradeUndone(), s.UpgradeUndoneReason())
+	if s.UpgradeReport().Undone() || s.UpgradeReport().Reason != NotUndone {
+		t.Errorf("Undone = %v, reason %d; want false, NotUndone", s.UpgradeReport().Undone(), s.UpgradeReport().Reason)
 	}
 }

@@ -40,7 +40,7 @@ func changeDuringAbandonedUpgrade(t *testing.T, newPass string) (string, error) 
 	writeFormat2(t, dir, "a", "b")
 	plantLockAt(t, dir, &LockInfo{Host: "other.local", PID: 4242, Token: "theirs"})
 	b := openAt(t, dir)
-	if b.id.PostQuantum() || b.holdsLock() {
+	if b.keys.vault.PostQuantum() || b.holdsLock() {
 		t.Fatal("setup: B upgraded or holds the lock")
 	}
 	if err := os.Remove(filepath.Join(dir, lockFile)); err != nil {
@@ -61,7 +61,7 @@ func changeDuringAbandonedUpgrade(t *testing.T, newPass string) (string, error) 
 	if !done.Load() {
 		t.Fatal("setup: A never wrote a key copy")
 	}
-	if a.id.PostQuantum() {
+	if a.keys.vault.PostQuantum() {
 		t.Fatal("setup: A committed although vlt.age changed")
 	}
 	a.Close()
@@ -109,11 +109,11 @@ func TestNewPassphraseAfterAbandonedUpgradeIsntStuck(t *testing.T) {
 			t.Fatalf("Open with the new passphrase: %v", err)
 		}
 		assertReadable(t, s, "a", "b")
-		if !s.id.PostQuantum() {
+		if !s.keys.vault.PostQuantum() {
 			t.Error("the vault wasn't upgraded")
 		}
-		if s.UpgradeUndone() {
-			t.Errorf("UpgradeUndone with reason %v, though no upgrade committed and every secret is readable", s.UpgradeUndoneReason())
+		if s.UpgradeReport().Undone() {
+			t.Errorf("Undone with reason %v, though no upgrade committed and every secret is readable", s.UpgradeReport().Reason)
 		}
 		if err := s.ChangePassphrase(context.Background(), newPass, "third-passphrase"); err != nil {
 			t.Errorf("ChangePassphrase = %v; the user can't change the passphrase", err)
@@ -137,7 +137,7 @@ func TestMoveCutShortBeforeAnUpgradeIsAStaleCopy(t *testing.T) {
 	writeFormat2(t, dir, "a", "b")
 	plantLockAt(t, dir, &LockInfo{Host: "other.local", PID: 4242, Token: "theirs"})
 	before := openAt(t, dir)
-	if before.id.PostQuantum() {
+	if before.keys.vault.PostQuantum() {
 		t.Fatal("setup: upgraded while the lock was held elsewhere")
 	}
 	dest := interruptedCopy(t, before)
@@ -148,7 +148,7 @@ func TestMoveCutShortBeforeAnUpgradeIsAStaleCopy(t *testing.T) {
 	}
 
 	after := openAt(t, dir)
-	if !after.id.PostQuantum() {
+	if !after.keys.vault.PostQuantum() {
 		t.Fatal("setup: not upgraded")
 	}
 	err := after.CopyTo(context.Background(), dest)
@@ -181,8 +181,8 @@ func TestACutShortKeyCopyDoesntLeaveTheVaultStuck(t *testing.T) {
 
 			s := openAt(t, dir)
 			assertReadable(t, s, "a", "b")
-			if s.UpgradeUndone() {
-				t.Errorf("UpgradeUndone (reason %v) for a key copy that holds no key; no upgrade committed", s.UpgradeUndoneReason())
+			if s.UpgradeReport().Undone() {
+				t.Errorf("Undone (reason %v) for a key copy that holds no key; no upgrade committed", s.UpgradeReport().Reason)
 			}
 			if err := s.ChangePassphrase(context.Background(), internalPass, "next-passphrase"); err != nil {
 				t.Errorf("ChangePassphrase = %v; want the change made", err)

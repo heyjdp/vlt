@@ -180,6 +180,10 @@ An eleventh round, the code review of 35f5e6c, found no bugs. It confirmed that 
 
 Known limits: (a) if an unlock is killed or loses its connection between writing its key copy and abandoning its upgrade, in the same instant that another copy changes the passphrase, the key copy stays under the replaced passphrase, which can still undo that change; (b) under a misleading lock (two computers with the same name), an abandoned upgrade's putting back of its key copy can race another copy's passphrase change; (c) the stale-copy rule that lets a move finish over a folder whose secrets are this vault's (saying it is safe to delete) can also apply to a separately used copy of the vault that has lost `vlt.age` and whose vault-level files differ.
 
+Later, [[F56 One format-upgrade report]] replaced `Store.UpgradeUndone`, `UpgradeUndoneReason`, `UpgradeBlockedBy` and `SkippedFiles` with one value, `Store.UpgradeReport`, and the UI tests that forged undone vaults for each dialog with tests that build reports.
+
+Later, [[F57 Vault key set]] moved the vault key and the upgrade's key state (`retired`, `pqKey`, `restoreKey`, `oldKeyUnverified`, the undone fields) into `keySet` (`Store.keys`); `decrypt` became `keySet.open`, and `crypto.RecipientsOf` replaced the store's `hasStanza`.
+
 ## Acceptance criteria
 - [x] New vaults: hybrid key, format 3, secrets with a single `mlkem768x25519` stanza (`TestCreate_MakesAPostQuantumFormat3Vault`, `TestEncrypt_UsesTheHybridPostQuantumRecipientOnly`)
 - [x] A format-2 vault is upgraded on unlock: every secret readable and re-encrypted, `vlt.age` post-quantum, format 3, no leftover claim; two scrypts once, then one per unlock (`TestOpen_UpgradesAFormat2VaultToAPostQuantumKey`, `TestUpgrade_UpgradesARemoteFormat2Vault`)

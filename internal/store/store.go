@@ -62,7 +62,10 @@ func (e *ExistsError) Unwrap() []error {
 type Store struct {
 	fs  vaultFS
 	loc Location
-	id  *crypto.Identity
+	// keys is the vault key with the keys a format upgrade keeps beside it,
+	// and whether an older copy undid the upgrade (see keyset.go). It is
+	// set while the Store is opened and fixed once it is returned.
+	keys keySet
 	// wrappedKey is vlt.age as this Store read or last wrote it, which an
 	// upgrade checks is still there before replacing it.
 	wrappedKey []byte
@@ -72,39 +75,10 @@ type Store struct {
 	// migrated records that this Store finished a format-1 migration, after
 	// which upgradeKey waits for the next unlock.
 	migrated bool
-	// retired, if set, is the vault's previous, X25519 key, which a format
-	// upgrade replaced and keeps (see migrate.go): it reads files still
-	// encrypted to it. Nothing is encrypted to it.
-	retired *crypto.Identity
-	// pqKey, if set, is an upgrade's post-quantum key, read from
-	// vlt.keycopy.age, while vlt.age holds an X25519 key: it
-	// reads files encrypted to it, and nothing is encrypted to it until
-	// restoreKey is written back to vlt.age.
-	pqKey *crypto.Identity
-	// restoreKey is vlt.keycopy.age, which upgradeKey writes back to
-	// vlt.age once it holds the lock, when an older copy of vlt put the old
-	// key back after the upgrade's commit.
-	restoreKey []byte
-	// undone records that vlt.age holds an X25519 key again after an
-	// upgrade, and this Store can't put the upgrade's key back (ErrUpgradeUndone).
-	undone bool
-	// undoneBy is the secret file that stopped an upgrade being put back
-	// (see UpgradeBlockedBy).
-	undoneBy string
 	// damagedKeyCopy is a vlt.keycopy.age that holds no readable key, which
 	// upgradeKey replaces (see holdKeyCopy).
 	damagedKeyCopy []byte
-	undoneWhy      UndoneReason
-	// oldKeyUnverified records that the X25519 key this Store holds as
-	// s.id is the retired one, assumed to be the one in vlt.age, which this
-	// Store couldn't open (openKeyCopy): it saves nothing until the upgrade
-	// is put back.
-	oldKeyUnverified bool
-	// rekeepRetired records that vlt.retired.age is missing, damaged or
-	// left by an earlier attempt, and restoreUpgrade writes it again from
-	// the key in vlt.age.
-	rekeepRetired bool
-	log           *slog.Logger
+	log            *slog.Logger
 
 	opts options
 
@@ -131,7 +105,7 @@ func newStore(id *crypto.Identity, fsys vaultFS, loc Location, log *slog.Logger,
 	return &Store{
 		fs:     fsys,
 		loc:    loc,
-		id:     id,
+		keys:   keySet{vault: id},
 		log:    log,
 		opts:   o,
 		closed: make(chan struct{}),
@@ -228,15 +202,12 @@ func (s *Store) Update(ctx context.Context, secret *Secret) error {
 }
 
 // seal sets the secret's group label, stamps its timestamps, and returns its
-// ciphertext. The caller has already validated and trimmed the name.
+// ciphertext, unless the key set refuses saves (keySet.maySave), which it
+// asks first, leaving the secret as it was. The caller has already
+// validated and trimmed the name.
 func (s *Store) seal(secret *Secret) ([]byte, error) {
-	if s.restoreKey != nil && s.oldKeyUnverified {
-		return nil, errRestorePending
-	}
-	if s.undone && s.id.PostQuantum() {
-		// vlt.age holds an X25519 key this Store doesn't have: copies
-		// holding it couldn't read what this one saved.
-		return nil, ErrUpgradeUndone
+	if err := s.keys.maySave(); err != nil {
+		return nil, err
 	}
 	secret.Group = GroupLabel(secret.Group)
 	secret.ModifiedAt = time.Now().UTC()
@@ -251,7 +222,7 @@ func (s *Store) seal(secret *Secret) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("marshal: %w", err)
 	}
-	ciphertext, err := crypto.Encrypt(s.id, plaintext)
+	ciphertext, err := s.keys.encrypt(plaintext)
 	crypto.Wipe(plaintext)
 	if err != nil {
 		return nil, fmt.Errorf("encrypt: %w", err)
@@ -438,7 +409,7 @@ func (s *Store) readSecret(name string) (*Secret, error) {
 // type, whose name and group give back the path it was read from; a secret
 // sharing its slug with another name (see Update) still matches.
 func (s *Store) openSecret(file string, ciphertext []byte) (*Secret, error) {
-	plaintext, err := s.decrypt(ciphertext)
+	plaintext, err := s.keys.open(ciphertext)
 	if err != nil {
 		return nil, err
 	}
@@ -465,30 +436,6 @@ func (s *Store) openSecret(file string, ciphertext []byte) (*Secret, error) {
 	return &secret, nil
 }
 
-// decrypt decrypts a vault file: a file encrypted to an X25519 key in a
-// post-quantum vault with the retired key (errNoRetiredKey if there is
-// none); a post-quantum file in a vault whose key an older copy put back
-// with the key copy's key (ErrUpgradeUndone if there is none); and any
-// other file with the vault key.
-func (s *Store) decrypt(ciphertext []byte) ([]byte, error) {
-	switch {
-	case hasStanza(ciphertext, "X25519") && s.id.PostQuantum():
-		switch {
-		case s.retired != nil:
-		case s.undone:
-			return nil, ErrUpgradeUndone
-		default:
-			return nil, errNoRetiredKey
-		}
-		return crypto.Decrypt(s.retired, ciphertext)
-	case s.pqKey != nil && hasStanza(ciphertext, "mlkem768x25519"):
-		return crypto.Decrypt(s.pqKey, ciphertext)
-	case s.undone && !s.id.PostQuantum() && hasStanza(ciphertext, "mlkem768x25519"):
-		return nil, ErrUpgradeUndone
-	}
-	return crypto.Decrypt(s.id, ciphertext)
-}
-
 // ErrUpgradeUndone is returned for a secret this Store can't read because
 // an older copy of vlt (0.1 to 0.3) put the vault's previous key back in
 // vlt.age after this version upgraded the vault to a post-quantum key, and
@@ -500,7 +447,7 @@ func (s *Store) decrypt(ciphertext []byte) ([]byte, error) {
 // vlt.retired.age is lost, secrets on the previous key can't be read, and
 // saving is refused, since vlt.age is the only file left holding that key.
 // ChangePassphrase returns it too, unchanged, since a new passphrase would
-// lose the way back. See Store.UpgradeUndone.
+// lose the way back. See Store.UpgradeReport.
 var ErrUpgradeUndone = errors.New("an older copy of vlt undid this vault's upgrade to a post-quantum key, and this passphrase reads only some of its secrets; if it changed the passphrase, quit older copies and unlock with the passphrase from before that change")
 
 // errNoRetiredKey marks a file encrypted to an X25519 key in a vault whose
@@ -670,7 +617,7 @@ func (s *Store) compareCopied(dst vaultFS, name string) (copiedState, error) {
 	case name == formatFile || name == retiredFile || name == keyCopyFile:
 		return copiedForeign, nil
 	}
-	plaintext, err := s.decrypt(theirs)
+	plaintext, err := s.keys.open(theirs)
 	if errors.Is(err, crypto.ErrIdentityZeroed) {
 		return 0, err // closed (locked) meanwhile: no answer
 	}
