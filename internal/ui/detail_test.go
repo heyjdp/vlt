@@ -213,3 +213,21 @@ func TestDetailView_SaveOverAFileNowHeldByAnotherSecretNamesIt(t *testing.T) {
 		t.Fatalf("error dialog says %q, want %q", text, want)
 	}
 }
+
+// A new secret whose name is taken in its group, even by a name that
+// differs only in case or punctuation, is refused with a request for
+// another name.
+func TestDetailView_NewSecretWithATakenNameAsksForAnother(t *testing.T) {
+	f := newView(t, testutil.PasswordSecret("GitHub Key", "x", "work"))
+	f.tap(t, "Add Password")
+	e := formEntries(f.view.detail) // name, value, tags, notes
+	e[0].SetText("github-key")
+	e[1].SetText("y")
+	findType[*widget.SelectEntry](f.panel()).SetText("work")
+	f.tap(t, "Save")
+
+	want := `Couldn't save the secret: a secret named "github-key" (or one whose name differs only in case or punctuation) already exists in group "work"; choose a different name`
+	if text := dialogText(t, f.window); !strings.Contains(text, want) {
+		t.Fatalf("error dialog says %q, want %q", text, want)
+	}
+}
