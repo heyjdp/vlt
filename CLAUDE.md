@@ -9,21 +9,6 @@ Go is not Python with braces. Lean into its idioms: small interfaces, explicit e
 
 ---
 
-## When to Use This Skill
-
-- Creating a new Go module or binary
-- Setting up `go.mod` and workspace configuration
-- Configuring development tools (linting, formatting, testing, building)
-- Writing Go packages with external dependencies
-- Designing cross-platform GUI applications with Fyne
-- Planning package architecture and interface design
-- Setting up CI/CD pipelines for multi-platform Go builds
-- Debugging, profiling, and tracing Go applications
-- Reviewing code for correctness and security
-- Packaging and distributing Fyne GUI applications
-
----
-
 ## Anti-Patterns to Avoid
 
 | Avoid | Use Instead |
@@ -58,44 +43,7 @@ Go is not Python with braces. Lean into its idioms: small interfaces, explicit e
 
 ---
 
-## Decision Tree
-
-```
-What are you doing?
-│
-├─ Single-file utility script?
-│   └─ Single main.go with go:generate comments for any codegen
-│
-├─ New multi-package binary (not distributed)?
-│   └─ Minimal module setup (see Quick Start below)
-│
-├─ New reusable library?
-│   └─ Full module setup with exported API surface (see Full Setup below)
-│
-├─ Cross-platform GUI application?
-│   └─ Fyne application layout (see Fyne Application Setup below)
-│
-└─ Existing project, adding a feature?
-    └─ See Development Lifecycle below
-```
-
----
-
-## Tool Overview
-
-| Tool | Purpose | Replaces |
-|------|---------|----------|
-| **go** | Build, test, dependency management | — (stdlib toolchain) |
-| **golangci-lint** | Linting (aggregates 100+ linters) | flake8, pylint, individual linters |
-| **gofumpt** | Opinionated formatting (superset of gofmt) | black, ruff format |
-| **goimports** | Import organisation + gofmt | isort + gofmt |
-| **staticcheck** | Deep static analysis | pyright, mypy |
-| **go test** | Testing with -race and -cover | pytest |
-| **govulncheck** | Dependency vulnerability scanning | pip-audit |
-| **lefthook** | Pre-commit hooks (fast, no runtime) | prek, pre-commit |
-| **fyne** CLI | Package, cross-compile, and bundle Fyne apps | PyInstaller, briefcase |
-
-### Security Tools
+## Security Tools
 
 | Tool | Purpose | When It Runs |
 |------|---------|--------------|
@@ -107,34 +55,15 @@ What are you doing?
 | **Dependabot** | Automated dependency updates | scheduled |
 | **gosec** | Go-specific security linting | golangci-lint, CI |
 
-### Debugging & Profiling Tools
-
-| Tool | Purpose | When to Use |
-|------|---------|-------------|
-| **dlv** (Delve) | Interactive debugger | Investigating control flow, inspecting goroutines |
-| **pprof** | CPU, memory, goroutine profiler | Performance bottlenecks, memory leaks |
-| **go test -race** | Data race detector | All tests in CI, on Linux, macOS and Windows; mandatory |
-| **go test -trace** | Execution tracer | Goroutine scheduling and latency analysis |
-| **benchstat** | Statistical benchmark comparison | Verifying performance changes |
-| **fyne/test** | Fyne widget unit testing (no display) | GUI component correctness |
-
 ---
 
 # Stage 1: Planning
 
-Before writing code, define the problem boundary and make architectural decisions explicit.
+Make architectural decisions explicit; for changes that are hard to undo, see 1.1.
 
 ## 1.1 Requirements Gathering
 
-When the user describes what they want, extract and confirm:
-
-- **Inputs**: What data enters the system? Formats, sources, volumes.
-- **Outputs**: What must be produced? Formats, destinations, latency requirements.
-- **Constraints**: OS targets, Go version minimum, CGO requirement (avoid unless necessary for Fyne), memory limits, licensing.
-- **Interfaces**: GUI? CLI? Library? Both?
-- **Failure modes**: What happens when things go wrong? Surface to user? Log and continue? Hard exit?
-
-Produce a short written summary before proceeding to code. This catches misunderstandings early.
+Before a change that is hard to undo — the vault file format, the crypto, or anything that touches users' existing vaults — state its inputs, outputs, constraints and failure modes and confirm them with the user, because a mistake there can strand someone's secrets. Other work proceeds without a confirmation step.
 
 ## 1.2 Architecture & Package Design
 
@@ -164,7 +93,7 @@ Produce a short written summary before proceeding to code. This catches misunder
 |----------|---------|---------|
 | Concurrency model | Goroutines + channels, `sync` primitives, `errgroup` | Goroutines with `context.Context` |
 | Configuration | env vars, TOML/YAML file, CLI flags | `flag` stdlib or `cobra` + config file |
-| Logging | `log/slog` (stdlib, Go 1.21+) | `slog` with structured JSON handler |
+| Logging | `log/slog` (stdlib, Go 1.21+) | `slog` with a text handler on stderr (`cmd/vlt/main.go`) |
 | Error strategy | Wrapped `error` values, sentinel errors, custom types | Wrapped errors at boundaries; sentinel errors for comparison |
 | Serialisation | `encoding/json` stdlib | stdlib for JSON; avoid heavy frameworks |
 | GUI state | Fyne reactive bindings vs. manual `Refresh()` | Fyne `binding` package for simple state; explicit refresh for complex |
@@ -217,31 +146,11 @@ Before adding a dependency, ask:
 | `filippo.io/age` | Age encryption/decryption | Native Go, no CGO |
 | `fyne.io/fyne/v2` | Cross-platform GUI | Requires OpenGL/Metal |
 | `github.com/awnumar/memguard` | Secure in-memory buffers | mlock'd, guard pages |
+| `github.com/pkg/sftp` | SFTP vault access | Native Go |
 
 ---
 
 # Stage 2: Project Setup
-
-## Quick Start: Minimal Module
-
-```bash
-# Create module
-mkdir vlt && cd vlt
-go mod init github.com/heyjdp/vlt
-
-# Add core dependencies
-go get filippo.io/age
-go get fyne.io/fyne/v2
-go get github.com/awnumar/memguard
-
-# Tidy lockfile
-go mod tidy
-
-# Run
-go run ./cmd/vlt
-```
-
-## Full Project Setup
 
 ### 2.1 Project Structure
 
@@ -279,6 +188,8 @@ vlt/
     │   ├── list.go              # Secret browser widget (left panel)
     │   ├── detail.go            # Secret view/edit widget (right panel)
     │   └── settings.go          # Settings screen
+    ├── totp/
+    ├── update/
     └── testutil/
         └── fixtures.go          # Shared test helpers and fake implementations
 ```
@@ -444,10 +355,8 @@ Use structured logging from the start:
 ```go
 import "log/slog"
 
-// Initialise once in main — JSON for production, text for development
-logger := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{
-    Level: slog.LevelInfo,
-}))
+// Initialised once in cmd/vlt/main.go: a text handler on stderr
+logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{ /* see main.go */ }))
 slog.SetDefault(logger)
 
 // Use structured key-value pairs, never fmt.Sprintf in log calls
@@ -462,6 +371,8 @@ type Store struct {
 ```
 
 ### Configuration
+
+vlt's own loader is `internal/ui/config.go`; the sketch below shows the shape, not its API.
 
 ```go
 // Load configuration at the boundary (main), pass inward as struct
@@ -502,7 +413,6 @@ import "golang.org/x/sync/errgroup"
 func (s *Store) SaveAll(ctx context.Context, secrets []*Secret) error {
     g, ctx := errgroup.WithContext(ctx)
     for _, sec := range secrets {
-        sec := sec // capture loop variable (pre-Go 1.22)
         g.Go(func() error {
             return s.Save(ctx, sec)
         })
@@ -604,25 +514,7 @@ internal/
 
 ### Structure Every Test as Arrange → Act → Assert
 
-```go
-func TestStore_Get_ReturnsSecret(t *testing.T) {
-    t.Parallel()
-
-    // Arrange
-    dir := t.TempDir()
-    id  := testutil.NewScryptIdentity(t, "correct-horse-battery-staple")
-    s   := store.New(id, dir)
-    _ = s.Save(context.Background(), testutil.PasswordSecret("github-key", "ghp_xxx"))
-
-    // Act
-    got, err := s.Get(context.Background(), "github-key")
-
-    // Assert
-    require.NoError(t, err)
-    assert.Equal(t, "github-key", got.Name)
-    assert.Equal(t, store.TypePassword, got.Type)
-}
-```
+Tests use the standard `testing` package (`t.Fatalf`/`t.Errorf`), not testify. `internal/store/store_test.go` shows the shape: arrange in `t.TempDir()` with the `internal/testutil` builders, act once, assert.
 
 ### Naming Convention
 
@@ -663,69 +555,17 @@ func TestSecretName_Validation(t *testing.T) {
         t.Run(tt.name, func(t *testing.T) {
             t.Parallel()
             _, err := store.NewSecretName(tt.input)
-            if tt.wantErr {
-                require.Error(t, err)
-            } else {
-                require.NoError(t, err)
+            if (err != nil) != tt.wantErr {
+                t.Fatalf("NewSecretName(%q) error = %v, wantErr %v", tt.input, err, tt.wantErr)
             }
         })
     }
 }
 ```
 
-### Property-Based Testing
-
-Use `pgregory.net/rapid` for functions with rich input spaces:
-
-```go
-import "pgregory.net/rapid"
-
-func TestVault_EncryptDecryptRoundTrip(t *testing.T) {
-    rapid.Check(t, func(rt *rapid.T) {
-        passphrase := rapid.StringN(8, 64, -1).Draw(rt, "passphrase")
-        plaintext  := rapid.SliceOf(rapid.Byte()).Draw(rt, "plaintext")
-
-        id, err := crypto.NewIdentity(passphrase)
-        require.NoError(t, err)
-        defer id.Zero()
-
-        ciphertext, err := crypto.Encrypt(id, plaintext)
-        require.NoError(t, err)
-
-        got, err := crypto.Decrypt(id, ciphertext)
-        require.NoError(t, err)
-        assert.Equal(t, plaintext, got)
-    })
-}
-```
-
 ### Fyne Widget Testing
 
-Use `fyne.io/fyne/v2/test` for headless GUI tests (no display required):
-
-```go
-import (
-    "testing"
-    "fyne.io/fyne/v2/test"
-)
-
-func TestUnlockScreen_ShowsErrorOnWrongPassphrase(t *testing.T) {
-    a := test.NewApp()
-    defer a.Quit()
-
-    w := a.NewWindow("test")
-    screen := ui.NewUnlockScreen(w, fakeVault{failUnlock: true})
-    w.SetContent(screen)
-
-    // Simulate user entry
-    test.Type(screen.PassphraseEntry(), "wrong-passphrase")
-    test.Tap(screen.UnlockButton())
-
-    // Assert error label is visible
-    assert.True(t, screen.ErrorLabel().Visible())
-    assert.Contains(t, screen.ErrorLabel().Text, "incorrect passphrase")
-}
-```
+Use `fyne.io/fyne/v2/test` for headless GUI tests (no display required). Widget tests start from `test.NewTempApp`, which replaces the process-wide app, so they do not call `t.Parallel()`. The shared helpers are in `internal/ui/helpers_test.go`, and whole-app tests use the rig in `internal/ui/apprig_test.go`.
 
 ### Mocking Guidelines
 
@@ -772,9 +612,6 @@ go test -bench=. -benchmem ./internal/crypto/...
 
 # Verbose output
 go test -v ./...
-
-# Skip integration tests (using build tag)
-go test -tags '!integration' ./...
 ```
 
 ---
@@ -841,7 +678,7 @@ Or simply: `make check`
 - [ ] Nesting depth ≤3 (use early returns to flatten).
 - [ ] Names are descriptive and unambiguous. Avoid single-letter names outside short loops.
 - [ ] No commented-out code.
-- [ ] `t.Parallel()` in every unit test.
+- [ ] `t.Parallel()` in every test except those that use fyne/test's app or change process state (HOME, env) — see `internal/ui/helpers_test.go`.
 
 ## 5.3 CI Pipeline
 
@@ -867,41 +704,6 @@ Locally, `make check` runs the same checks.
 5. **Verify**: The failing test now passes. No other tests broke.
 6. **Prevent**: Add the test to the suite permanently. Consider if a type or assertion could prevent recurrence.
 
-### Useful Debugging Techniques
-
-```bash
-# Launch Delve debugger
-dlv debug ./cmd/vlt
-
-# Attach to running process
-dlv attach <PID>
-
-# Run tests under Delve
-dlv test ./internal/crypto/...
-
-# CPU profile (add to main or test)
-go test -cpuprofile=cpu.prof -bench=BenchmarkDecrypt ./internal/crypto/
-go tool pprof -http=:8080 cpu.prof
-
-# Memory profile
-go test -memprofile=mem.prof -bench=. ./internal/crypto/
-go tool pprof -http=:8080 mem.prof
-
-# Detect race conditions
-go test -race ./...
-
-# Execution trace
-go test -trace=trace.out ./...
-go tool trace trace.out
-```
-
-```go
-// Quick timing instrumentation (remove before committing)
-start := time.Now()
-result, err := expensiveOperation(ctx)
-slog.Debug("operation complete", "elapsed", time.Since(start))
-```
-
 ---
 
 # Stage 6: Build & Distribution
@@ -920,8 +722,7 @@ Embed version at build time:
 // cmd/vlt/main.go
 var version = "dev" // overridden by ldflags
 
-// Makefile
-LDFLAGS := -s -w -X main.version=$(shell git describe --tags --always --dirty)
+// Makefile: LDFLAGS sets -X main.version=$(VERSION), from `git describe --tags --match 'v[0-9]*'`
 ```
 
 ## 6.2 Changelog
@@ -940,82 +741,15 @@ Maintain `CHANGELOG.md` using [Keep a Changelog](https://keepachangelog.com/) fo
 
 ## 6.3 Building & Packaging
 
-```bash
-# Local binary
-go build -trimpath -ldflags="-s -w" -o vlt ./cmd/vlt
-
-# Cross-compilation (no CGO required for core; Fyne needs OS-specific packaging)
-GOOS=linux   GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o vlt-linux-amd64 ./cmd/vlt
-GOOS=darwin  GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o vlt-darwin-arm64 ./cmd/vlt
-GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o vlt-windows-amd64.exe ./cmd/vlt
-
-# Fyne native packages (produces .app, .exe with icon, .tar.gz)
-fyne package -os darwin  -icon Icon.png -name "vlt" -appID io.github.heyjdp.vlt
-fyne package -os windows -icon Icon.png -name "vlt" -appID io.github.heyjdp.vlt
-fyne package -os linux   -icon Icon.png -name "vlt" -appID io.github.heyjdp.vlt
-
-# OpenBSD (build on target — no fyne cross-compile support)
-GOOS=openbsd GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o vlt ./cmd/vlt
-```
-
-> **Note on Fyne cross-compilation:** `fyne package` for non-native targets requires
-> [fyne-cross](https://github.com/fyne-io/fyne-cross) which uses Docker containers
-> with the appropriate toolchains. Add `fyne-cross` to CI for release builds.
+`make build` builds for the host OS. Fyne needs cgo, so each OS builds natively (CI's `build` job). `make package-mac` (`packaging/macos/build-app.sh`) and `make package-linux` (`packaging/linux/build-appimage.sh`) make the release packages; there is no Windows package.
 
 ## 6.4 Release Checklist
 
-- [ ] All CI checks pass on `main`
-- [ ] Version tag created: `git tag v0.1.0 && git push --tags`
-- [ ] `CHANGELOG.md` updated with release date
-- [ ] Binaries built for all targets with correct ldflags
-- [ ] Fyne packages built for Linux, macOS, Windows
-- [ ] GitHub release created with CHANGELOG excerpt and attached binaries
-- [ ] `govulncheck` passes on the tagged commit
+Follow README.md → *Releasing*. v* tags are permanent (repository ruleset): never move a published release's tag; fix forward with the next patch. README's *If something goes wrong* covers reusing a number before the release is published.
 
 ---
 
 # Quick Reference
-
-## go Commands
-
-| Command | Description |
-|---------|-------------|
-| `go mod init <module>` | Create new module |
-| `go get <pkg>@<version>` | Add or update dependency |
-| `go get <pkg>@none` | Remove dependency |
-| `go mod tidy` | Remove unused deps, update go.sum |
-| `go build ./...` | Build all packages |
-| `go run ./cmd/vlt` | Run the application |
-| `go test ./...` | Run all tests |
-| `go test -race ./...` | Run tests with race detector |
-| `go test -bench=. ./...` | Run benchmarks |
-| `go vet ./...` | Run static analysis |
-| `go generate ./...` | Run code generators |
-| `go tool cover -html=coverage.out` | Open coverage report |
-
-## Dependency Management
-
-```bash
-# Add a new dependency
-go get filippo.io/age@v1.2.1
-
-# Update a dependency to latest
-go get -u filippo.io/age
-
-# Update all dependencies (do carefully, then run tests)
-go get -u ./...
-go mod tidy
-
-# Remove a dependency
-go get filippo.io/age@none
-go mod tidy
-
-# Check for vulnerabilities
-govulncheck ./...
-
-# List all dependencies
-go list -m all
-```
 
 ## Best Practices Checklist
 
@@ -1032,7 +766,7 @@ go list -m all
 - [ ] `crypto/rand` used for all security-relevant random values
 - [ ] `time.Now().UTC()` used everywhere — never bare `time.Now()`
 - [ ] `slog` used for all logging — never `fmt.Println` in committed code
-- [ ] `t.Parallel()` in every unit test
+- [ ] `t.Parallel()` in every test that doesn't use fyne/test's app or change process state
 - [ ] Table-driven tests for functions with multiple input cases
 - [ ] `golangci-lint` passes with no suppressions that aren't documented
 - [ ] `govulncheck` passes in CI

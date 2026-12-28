@@ -63,7 +63,7 @@ Verification found and fixed:
 - **A surviving mutant.** Import-replace ignored a "No" answer and no test noticed. The flow now answers No, then Yes.
 - **Weak tests.** A real-timer goroutine test couldn't catch the bug it targeted, so it was removed; the fake-timer tests assert the stop. Positional `Objects[n]` lookups were replaced. The export test now drives `saveExport` itself.
 
-The unused `UnlockScreen.PassphraseEntry` was removed. Only the illustrative example in `CLAUDE.md` still mentions it.
+The unused `UnlockScreen.PassphraseEntry` was removed. CLAUDE.md's illustrative example that still mentioned it was replaced in the 2026-12-28 CLAUDE.md cleanup.
 
 ## Related
 - [[Roadmap]]
