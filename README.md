@@ -353,6 +353,16 @@ Security updates, which Dependabot opens as soon as an advisory affects a depend
 
 Dependabot doesn't cover the tool versions pinned in `ci.yml` (`GOLANGCI_LINT_VERSION`, `GOVULNCHECK_VERSION`, `ACTIONLINT_VERSION`, `ZIZMOR_VERSION`; zizmor-action only knows zizmor versions released before it, so update the two together), the Go toolchain in `go.mod`, or the `appimagetool` and runtime versions and checksums in `packaging/linux/build-appimage.sh`; update those by hand.
 
+### Repository rules
+
+Three rulesets protect the repository (*Settings → Rules → Rulesets*):
+
+- **main: no force-push or delete** — `main` can't be force-pushed or deleted. Nobody can bypass it, so its history can't be rewritten even with the owner's SSH key: changing a ruleset needs a signed-in GitHub session or an admin token.
+- **release tags are permanent** — `v*` tags can't be moved or deleted, so a release always points at the code it was built from. Nobody can bypass it either.
+- **main: pull requests pass CI** — changes reach `main` through a pull request whose lint, workflow-lint, vuln, test and build jobs pass. Repository admins can bypass it, so the maintainer can still push straight to `main` (GitHub reports the bypass); a red pull request, Dependabot's included, can't be merged.
+
+To force-push or remove a tag deliberately, switch the ruleset off for that one change and back on.
+
 ## Releasing
 
 Releases are cut from `main` by pushing a `vX.Y.Z` tag; CI does the rest. Version numbers follow [Semantic Versioning](https://semver.org/). Before 1.0, a minor release (0.2.0) has new features or changes that break vaults or workflows, and a patch release (0.1.1) only fixes and dependency updates; after 1.0, breaking changes need a major release. Only `vX.Y.Z` tags are released: CI fails on any other `v*` tag, so there are no pre-releases.
@@ -363,7 +373,7 @@ Releases are cut from `main` by pushing a `vX.Y.Z` tag; CI does the rest. Versio
 4. **Tag and push the tag**: `git tag -a vX.Y.Z -m "vlt X.Y.Z"`, then `git push origin vX.Y.Z`. CI checks the changelog section; once lint, workflow-lint, test and vuln pass, it builds both packages from scratch (no Go cache) and publishes the release with their `.sha256` files. (The three-OS build job runs too, but doesn't hold the release back.)
 5. **Check the release.** On the [releases page](https://github.com/heyjdp/vlt/releases): both packages and both checksum files are there, and the notes match the changelog. Download a package, check it (see [Updating vlt](#updating-vlt)), open it, and confirm that *About* shows the new version. If the changelog's *Changed* entries affect upgrades, install it over the previous version and check them (for the release after 0.1.0: that the vault location, auto-lock timeout and clipboard TTL carry over). A previous version that has *Help → Check for Updates…* (any after 0.1.0) should offer the release; to try it otherwise, run the commit before the tag (`git checkout vX.Y.Z~1 && make run`), which counts as older.
 
-**If something goes wrong.** If a job failed for a reason outside the code (a network error, say), re-run it: a re-run of the release job replaces the release's files and notes. Otherwise, if CI fails before the release is published, fix the problem on `main`, then delete the tag (`git tag -d vX.Y.Z` and `git push origin :refs/tags/vX.Y.Z`) and tag again. Once a release is published, people may have it: don't move its tag; fix forward with the next patch release.
+**If something goes wrong.** If a job failed for a reason outside the code (a network error, say), re-run it: a re-run of the release job replaces the release's files and notes. Otherwise, if CI fails before the release is published, fix the problem on `main` and release the next patch version. Release tags can't be deleted or moved (see [Repository rules](#repository-rules)); to reuse the number, switch off the *release tags are permanent* ruleset, delete the tag (`git tag -d vX.Y.Z` and `git push origin :refs/tags/vX.Y.Z`), tag again, and switch the ruleset back on. Once a release is published, people may have it: never move its tag; fix forward with the next patch release.
 
 ## Configuration
 
