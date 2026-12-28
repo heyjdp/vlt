@@ -2,9 +2,8 @@ package ui
 
 import (
 	"context"
-	"os"
-	"path/filepath"
-	"runtime"
+	"errors"
+	"io/fs"
 	"slices"
 	"strings"
 	"testing"
@@ -234,14 +233,8 @@ func TestSecretList_SearchMatchesGroupBySpellingOrDirectory(t *testing.T) {
 // A vault that can't be listed says why, rather than looking empty, and
 // Retry loads it once the problem is gone.
 func TestSecretList_ALoadErrorIsShownWithRetry(t *testing.T) {
-	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
-		t.Skip("needs Unix folder permissions that apply to this user")
-	}
-	f := newView(t, testutil.PasswordSecret("github", "pw", "work"))
-	if err := os.Chmod(f.dir, 0o300); err != nil { // no read: the folder can't be listed
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(f.dir, 0o700) })
+	f := newFakeView(t, testutil.PasswordSecret("github", "pw", "work"))
+	f.fake.failLoads(fs.ErrPermission)
 
 	f.view.list.Refresh()
 	panel := f.view.list.Content()
@@ -249,9 +242,7 @@ func TestSecretList_ALoadErrorIsShownWithRetry(t *testing.T) {
 		t.Fatal("a failed load should say so, and why")
 	}
 
-	if err := os.Chmod(f.dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	f.fake.failLoads(nil)
 	test.Tap(visibleButton(t, panel, "Retry"))
 	if len(f.listed()) != 1 || visibleText(panel, "Couldn't load the vault") {
 		t.Fatal("Retry should load the vault and clear the message")
@@ -261,13 +252,11 @@ func TestSecretList_ALoadErrorIsShownWithRetry(t *testing.T) {
 // Secret files the list skips (damaged, from another vault, misplaced) are
 // counted under the list, with their paths a click away.
 func TestSecretList_SkippedFilesAreCountedWithDetails(t *testing.T) {
-	f, q := newHeldView(t, testutil.PasswordSecret("github", "pw", "work"))
-	for _, name := range []string{"broken.age", "other.age"} {
-		if err := os.WriteFile(filepath.Join(f.dir, "work", name), []byte("not age"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+	f := newFakeView(t, testutil.PasswordSecret("github", "pw", "work"))
+	for _, name := range []string{"broken", "other"} {
+		f.fake.damage(name, "work", errors.New("not age"))
 	}
-	q.flush() // the first load
+	f.view.list.Refresh()
 
 	panel := f.view.list.Content()
 	if len(f.listed()) != 1 || !visibleText(panel, "2 secret files couldn't be read") {

@@ -377,7 +377,7 @@ func TestMainView_ImportsAndSecretChangesRunOneAtATime(t *testing.T) {
 			},
 			overlapping: func(t *testing.T, f *viewFixture) { test.Tap(dialogButton(t, f.window, "Import")) },
 			kept: func(t *testing.T, f *viewFixture) {
-				if _, err := f.store.Get(t.Context(), "id_rsa", "keys"); err == nil {
+				if f.fake.get("id_rsa", "keys") != nil {
 					t.Error("the refused import must not be saved")
 				}
 			},
@@ -393,8 +393,8 @@ func TestMainView_ImportsAndSecretChangesRunOneAtATime(t *testing.T) {
 			},
 			overlapping: func(t *testing.T, f *viewFixture) { f.tap(t, "Save") },
 			kept: func(t *testing.T, f *viewFixture) {
-				if got, err := f.store.Get(t.Context(), "gh", "work"); err != nil || got.Value != "old" {
-					t.Errorf("the refused save must not be saved: %+v, %v", got, err)
+				if got := f.fake.get("gh", "work"); got == nil || got.Value != "old" {
+					t.Errorf("the refused save must not be saved: %+v", got)
 				}
 			},
 		},
@@ -413,15 +413,15 @@ func TestMainView_ImportsAndSecretChangesRunOneAtATime(t *testing.T) {
 			},
 			overlapping: func(t *testing.T, f *viewFixture) { test.Tap(dialogButton(t, f.window, "Yes")) }, // replace
 			kept: func(t *testing.T, f *viewFixture) {
-				if got, err := f.store.Get(t.Context(), "id_rsa", "keys"); err != nil || got.Value != "djE=" { // base64("v1")
-					t.Errorf("the refused replace must keep the imported file: %+v, %v", got, err)
+				if got := f.fake.get("id_rsa", "keys"); got == nil || got.Value != "djE=" { // base64("v1")
+					t.Errorf("the refused replace must keep the imported file: %+v", got)
 				}
 			},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			f := newView(t, testutil.PasswordSecret("gh", "old", "work"))
+			f := newFakeView(t, testutil.PasswordSecret("gh", "old", "work"))
 			tt.running(t, f)
 
 			tt.overlapping(t, f)
