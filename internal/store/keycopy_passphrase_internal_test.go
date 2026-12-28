@@ -91,7 +91,7 @@ func TestUpgrade_AnAbandonedCommitLeavesItsKeyCopyForTheNextUnlockToFinish(t *te
 
 	// The key copy is this upgrade's alone; the next unlock finishes it.
 	again := openAt(t, dir)
-	if mustPublicKey(t, again.id) != mustPublicKey(t, kept) {
+	if mustPublicKey(t, again.keys.vault) != mustPublicKey(t, kept) {
 		t.Error("the next unlock didn't finish the upgrade with the key copy's key")
 	}
 	assertReadable(t, again, "a")

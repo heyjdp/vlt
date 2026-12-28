@@ -123,7 +123,7 @@ func TestChangePassphrase_OnTheOldKeyLeavesAnotherCopysKeyCopyAlone(t *testing.T
 			writeSecretsTo(t, dir, newKey, "c") // the upgrading copy saves with the new key
 		}}
 	}))
-	if s.id.PostQuantum() {
+	if s.keys.vault.PostQuantum() {
 		t.Fatal("setup: this Store should be on the X25519 key")
 	}
 	err = s.ChangePassphrase(context.Background(), internalPass, "new-passphrase")

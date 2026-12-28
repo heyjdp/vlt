@@ -15,14 +15,14 @@ func TestUpgradeReport_IsUndoneOnlyWithAReason(t *testing.T) {
 		wantUndone bool
 	}{
 		{"nothing to tell", &Store{}, UpgradeReport{}, false},
-		{"undone", &Store{undone: true, undoneWhy: UndoneOtherPassphrase}, UpgradeReport{Reason: UndoneOtherPassphrase}, true},
+		{"undone", &Store{keys: keySet{undone: true, undoneWhy: UndoneOtherPassphrase}}, UpgradeReport{Reason: UndoneOtherPassphrase}, true},
 		{
-			"blocked", &Store{undone: true, undoneWhy: UndoneOtherKey, undoneBy: "work/stray.age"},
+			"blocked", &Store{keys: keySet{undone: true, undoneWhy: UndoneOtherKey, undoneBy: "work/stray.age"}},
 			UpgradeReport{Reason: UndoneOtherKey, BlockedBy: "work/stray.age"},
 			true,
 		},
-		{"undone without a reason", &Store{undone: true}, UpgradeReport{Reason: UndoneOtherPassphrase}, true},
-		{"put back", &Store{undone: false, undoneWhy: UndoneOtherKey, undoneBy: "work/stray.age"}, UpgradeReport{}, false},
+		{"undone without a reason", &Store{keys: keySet{undone: true}}, UpgradeReport{Reason: UndoneOtherPassphrase}, true},
+		{"put back", &Store{keys: keySet{undone: false, undoneWhy: UndoneOtherKey, undoneBy: "work/stray.age"}}, UpgradeReport{}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

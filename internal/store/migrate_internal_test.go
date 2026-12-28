@@ -232,7 +232,7 @@ func TestBeginMigration_JoinsMigrationStartedElsewhere(t *testing.T) {
 	}
 	defer s.Close()
 
-	same, err := sameKey(s.id, other)
+	same, err := sameKey(s.keys.vault, other)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -273,7 +273,7 @@ func writeRaw(t *testing.T, s *Store, path string, sec *Secret) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ct, err := crypto.Encrypt(s.id, data)
+	ct, err := crypto.Encrypt(s.keys.vault, data)
 	if err != nil {
 		t.Fatal(err)
 	}

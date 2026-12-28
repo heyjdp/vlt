@@ -14,7 +14,7 @@ import (
 // upgrade is not put back, nor reported undone, and the next unlock with
 // the same passphrase checks again and puts it back. (Killed mutants: an
 // unreadable file or group returned as the blocking file; the error branch
-// setting s.undone.)
+// setting s.keys.undone.)
 func TestOpen_WithTheEarlierPassphraseRetriesACheckItCouldntMake(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -39,7 +39,7 @@ func TestOpen_WithTheEarlierPassphraseRetriesACheckItCouldntMake(t *testing.T) {
 
 			var tries atomic.Int32
 			s := openAt(t, dir, withFS(func(f vaultFS) vaultFS { return tc.wrap(f, &tries) }))
-			putBack, undone := s.id.PostQuantum(), s.UpgradeReport().Undone()
+			putBack, undone := s.keys.vault.PostQuantum(), s.UpgradeReport().Undone()
 			s.Close()
 			<-s.Closed()
 			if tries.Load() == 0 {
@@ -56,9 +56,9 @@ func TestOpen_WithTheEarlierPassphraseRetriesACheckItCouldntMake(t *testing.T) {
 			}
 
 			again := openAt(t, dir)
-			if !again.id.PostQuantum() || again.UpgradeReport().Undone() {
+			if !again.keys.vault.PostQuantum() || again.UpgradeReport().Undone() {
 				t.Errorf("the next unlock: upgrade put back %v, reported undone %v; want it put back",
-					again.id.PostQuantum(), again.UpgradeReport().Undone())
+					again.keys.vault.PostQuantum(), again.UpgradeReport().Undone())
 			}
 			assertReadable(t, again, "a", "b", "c")
 		})
@@ -103,8 +103,8 @@ func TestOpen_ACancelledUnlockStopsTheCheckBeforeTheUpgradeIsPutBack(t *testing.
 	}
 
 	again := openAt(t, dir)
-	if !again.id.PostQuantum() || again.UpgradeReport().Undone() {
+	if !again.keys.vault.PostQuantum() || again.UpgradeReport().Undone() {
 		t.Errorf("the next unlock: upgrade put back %v, reported undone %v; want it put back",
-			again.id.PostQuantum(), again.UpgradeReport().Undone())
+			again.keys.vault.PostQuantum(), again.UpgradeReport().Undone())
 	}
 }

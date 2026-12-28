@@ -60,7 +60,7 @@ func TestUpgrade_AnAbandonedCommitKeepsItsKeyCopyOnceItsKeyIsInVltAge(t *testing
 			}
 		}}
 	}))
-	if s.id.PostQuantum() {
+	if s.keys.vault.PostQuantum() {
 		t.Fatal("setup: the upgrade committed; the scenario needs it abandoned")
 	}
 	if !bytes.Equal(fileBytes(t, filepath.Join(dir, keyCopyFile)), fileBytes(t, filepath.Join(dir, keyFile))) {
@@ -98,7 +98,7 @@ func TestUpgrade_AnAbandonedCommitPutsItsKeyCopyBackIfItsKeyTurnsUpInVltAge(t *t
 			},
 		}
 	}))
-	if s.id.PostQuantum() {
+	if s.keys.vault.PostQuantum() {
 		t.Fatal("setup: the upgrade committed; the scenario needs it abandoned")
 	}
 	if writes.Load() < 2 {
@@ -160,7 +160,7 @@ func TestUpgrade_DoesntRemoveAKeyCopyThatChangedSinceItWasFoundDamaged(t *testin
 	if !replaced.Load() {
 		t.Fatal("setup: the key copy was never read")
 	}
-	if s.id.PostQuantum() {
+	if s.keys.vault.PostQuantum() {
 		t.Error("the upgrade went ahead over another copy's key copy")
 	}
 	if !bytes.Equal(fileBytes(t, filepath.Join(dir, keyCopyFile)), theirs) {
@@ -227,7 +227,7 @@ func TestUpgrade_AnAbandonedCommitRemovesAKeyCopyWhoseWriteReportedAnError(t *te
 	if !ran.Load() {
 		t.Fatal("setup: the key copy was never written")
 	}
-	if s.id.PostQuantum() {
+	if s.keys.vault.PostQuantum() {
 		t.Fatal("setup: the upgrade committed")
 	}
 	if exists(t, filepath.Join(dir, keyCopyFile)) {

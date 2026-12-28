@@ -96,7 +96,7 @@ func TestUpgrade_ChangePassphraseAndCopyToAfterUpgrade(t *testing.T) {
 			t.Fatalf("Open %s: %v", d, err)
 		}
 		assertReadable(t, o, "a")
-		if !o.id.PostQuantum() {
+		if !o.keys.vault.PostQuantum() {
 			t.Errorf("%s: not post-quantum", d)
 		}
 		if f, _ := readFormat(localFS{root: d}); f != 3 {
@@ -145,7 +145,7 @@ func TestUpgrade_ALeftoverStagedKeyNeverOverridesVltAge(t *testing.T) {
 	dir := t.TempDir()
 	writeFormat2(t, dir, "a")
 	s := openAt(t, dir)
-	ours := mustPublicKey(t, s.id)
+	ours := mustPublicKey(t, s.keys.vault)
 	s.Close()
 	<-s.Closed()
 	other, err := crypto.GenerateIdentity()
@@ -163,7 +163,7 @@ func TestUpgrade_ALeftoverStagedKeyNeverOverridesVltAge(t *testing.T) {
 	before := fileBytes(t, filepath.Join(dir, keyFile))
 
 	again := openAt(t, dir)
-	if mustPublicKey(t, again.id) != ours {
+	if mustPublicKey(t, again.keys.vault) != ours {
 		t.Fatal("the vault opened with the staged key")
 	}
 	assertReadable(t, again, "a")
@@ -199,7 +199,7 @@ func TestUpgrade_Format2MarkerMissingIsRestoredWhenOpenElsewhere(t *testing.T) {
 	if f, err := readFormat(localFS{root: dir}); err != nil || f != 2 {
 		t.Fatalf("format = %d, %v; want 2 restored", f, err)
 	}
-	if s.id.PostQuantum() {
+	if s.keys.vault.PostQuantum() {
 		t.Fatal("upgraded while open elsewhere")
 	}
 }
@@ -253,7 +253,7 @@ func TestUpgrade_AFailedKeySwapLeavesTheOldKeyAndUpgradesNextTime(t *testing.T) 
 		t.Fatalf("a failed key swap must not lock the vault: %v", err)
 	}
 	assertReadable(t, failed, "a", "b")
-	if failed.id.PostQuantum() {
+	if failed.keys.vault.PostQuantum() {
 		t.Error("without the swap, this copy stays on the old key")
 	}
 	failed.Close()
@@ -298,7 +298,7 @@ func TestUpgrade_UpgradeNeverOverwritesAnotherCopysNewKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("another copy's upgrade must not stop this unlock: %v", err)
 	}
-	if mine.id.PostQuantum() {
+	if mine.keys.vault.PostQuantum() {
 		t.Fatal("this copy should stay on the old key while the other upgrades")
 	}
 	assertReadable(t, mine, "a")
@@ -311,7 +311,7 @@ func TestUpgrade_UpgradeNeverOverwritesAnotherCopysNewKey(t *testing.T) {
 	// treats it as stale and upgrades with a key of its own.
 	s := openAt(t, dir)
 	assertReadable(t, s, "a")
-	if !s.id.PostQuantum() || mustPublicKey(t, s.id) == mustPublicKey(t, theirs) {
+	if !s.keys.vault.PostQuantum() || mustPublicKey(t, s.keys.vault) == mustPublicKey(t, theirs) {
 		t.Fatal("the next unlock should upgrade with its own key")
 	}
 }
@@ -321,7 +321,7 @@ func TestUpgrade_NoUpgradeWithoutTheLock(t *testing.T) {
 	dir := t.TempDir()
 	writeFormat2(t, dir, "a")
 	s := openAt(t, dir, withFS(func(f vaultFS) vaultFS { return lockWriteFails{vaultFS: f, err: errors.New("read-only")} }))
-	if s.id.PostQuantum() {
+	if s.keys.vault.PostQuantum() {
 		t.Fatal("upgraded a vault whose lock could not be taken")
 	}
 	if f, _ := readFormat(localFS{root: dir}); f != 2 {
@@ -404,7 +404,7 @@ func TestUpgrade_AbandonsItsCommitIfVltAgeChangesJustBefore(t *testing.T) {
 	}
 
 	s := openAt(t, dir, withFS(func(f vaultFS) vaultFS { return commitRace{vaultFS: f, theirs: theirs} }))
-	if s.id.PostQuantum() {
+	if s.keys.vault.PostQuantum() {
 		t.Error("this copy committed over another copy's upgrade")
 	}
 	if !bytes.Equal(theirs, fileBytes(t, filepath.Join(dir, keyFile))) {

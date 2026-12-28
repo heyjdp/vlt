@@ -27,5 +27,5 @@ func (s *Store) Init() error {
 // Store's vault key.
 func (s *Store) hasFormatMarker() bool {
 	f, err := readFormat(s.fs)
-	return err == nil && f == formatOf(s.id)
+	return err == nil && f == formatOf(s.keys.vault)
 }
