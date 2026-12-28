@@ -5,6 +5,9 @@ All notable changes to vlt are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- Built with Fyne 2.8.5 (was 2.8.4). It fixes a flaw in Windows notifications that could run PowerShell code (GHSA-558x-h934-5rwc); vlt sends no notifications, so it was not exposed.
+
 ## [0.5.0] - 2026-12-14
 
 ### Added
