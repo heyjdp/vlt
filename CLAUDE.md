@@ -92,11 +92,11 @@ Before a change that is hard to undo — the vault file format, the crypto, or a
 | Decision | Options | Default |
 |----------|---------|---------|
 | Concurrency model | Goroutines + channels, `sync` primitives, `errgroup` | Goroutines with `context.Context` |
-| Configuration | env vars, TOML/YAML file, CLI flags | `flag` stdlib or `cobra` + config file |
+| Configuration | env vars, Fyne Preferences, config file, CLI flags | env vars over Fyne Preferences (`internal/ui/config.go`) |
 | Logging | `log/slog` (stdlib, Go 1.21+) | `slog` with a text handler on stderr (`cmd/vlt/main.go`) |
 | Error strategy | Wrapped `error` values, sentinel errors, custom types | Wrapped errors at boundaries; sentinel errors for comparison |
 | Serialisation | `encoding/json` stdlib | stdlib for JSON; avoid heavy frameworks |
-| GUI state | Fyne reactive bindings vs. manual `Refresh()` | Fyne `binding` package for simple state; explicit refresh for complex |
+| GUI state | Fyne reactive bindings vs. manual `Refresh()` | explicit `Refresh()`, as the code does; `binding` only where it clearly simplifies |
 
 ### Interface Design Principles
 
@@ -284,6 +284,8 @@ pre-push:
 
 ### Error Handling Standards
 
+The code blocks in this section and the next are illustrative sketches, not vlt's API: `Store.Get` takes `(ctx, name, group)`, and name validation lives in `internal/store/secret.go`.
+
 Handle every error. Wrap errors at package boundaries with context:
 
 ```go
@@ -403,7 +405,7 @@ func ConfigFromEnv() (*Config, error) {
 
 - **Context first.** Pass `context.Context` as the first argument to any function that blocks, does I/O, or can be cancelled.
 - **Goroutine ownership.** The goroutine that starts a goroutine is responsible for ensuring it terminates.
-- **errgroup for structured concurrency.** Use `golang.org/x/sync/errgroup` instead of raw WaitGroup when errors matter.
+- **errgroup for structured concurrency.** `golang.org/x/sync/errgroup` beats a raw WaitGroup when errors matter; it is not a dependency yet, so adding it goes through 1.3.
 - **Never close a channel from the reader.** Only the sender closes channels.
 - **Protect shared state with sync.Mutex.** Name mutex and the data it protects together; embed immediately above the guarded fields.
 
@@ -424,7 +426,7 @@ func (s *Store) SaveAll(ctx context.Context, secrets []*Secret) error {
 ### Fyne GUI Guidelines
 
 - **Main goroutine only.** All widget creation and mutation must happen on the main goroutine. Use `fyne.Do(func() { ... })` to dispatch from background goroutines.
-- **Data binding.** Use `binding.String`, `binding.Bool`, etc. for reactive UI state rather than manual `Refresh()` calls where possible.
+- **Data binding.** The code refreshes widgets explicitly; reach for `binding.String`, `binding.Bool` etc. only where a binding clearly simplifies the state.
 - **Composition over custom widgets.** Reach for `container.NewVBox`, `container.NewHBox`, `container.NewBorder` before writing a custom `fyne.Widget` implementation.
 - **Theming.** Use `theme.Color*`, `theme.Text*Size`, `theme.Padding` constants rather than hardcoded values.
 - **Custom widgets.** Implement `fyne.Widget` interface: embed `widget.BaseWidget`, implement `CreateRenderer() fyne.WidgetRenderer`.
@@ -547,8 +549,8 @@ func TestSecretName_Validation(t *testing.T) {
         {"valid name",      "GitHub API Key",   false},
         {"empty string",    "",                 true},
         {"only whitespace", "   ",              true},
-        {"max length",      strings.Repeat("a", 255), false},
-        {"over max length", strings.Repeat("a", 256), true},
+        {"max slug length", strings.Repeat("a", 251), false}, // 255 minus ".age"
+        {"over max length", strings.Repeat("a", 252), true},
     }
 
     for _, tt := range tests {
