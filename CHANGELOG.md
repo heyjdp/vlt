@@ -7,6 +7,7 @@ All notable changes to vlt are documented here. The format follows
 
 ### Changed
 - Built with Fyne 2.8.5 (was 2.8.4). It fixes a flaw in Windows notifications that could run PowerShell code (GHSA-558x-h934-5rwc); vlt sends no notifications, so it was not exposed.
+- The macOS package is built on macOS 26 (was macOS 15). It still runs on macOS 13 or later.
 
 ## [0.5.0] - 2026-12-14
 

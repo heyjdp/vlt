@@ -226,7 +226,7 @@ CI builds both packages on every push to `main` and attaches them to the workflo
 
 | Package | Built on | Runs on |
 |---------|----------|---------|
-| `vlt-<version>-macos-arm64.zip` (`vlt.app`) | macOS 15 | Apple silicon Macs with macOS 13 or later |
+| `vlt-<version>-macos-arm64.zip` (`vlt.app`) | macOS 26 | Apple silicon Macs with macOS 13 or later |
 | `vlt-<version>-x86_64.AppImage` | Ubuntu 22.04 | x86-64 Linux with glibc 2.35 or later, OpenGL and an X11 or XWayland session |
 
 **macOS.** The app is ad-hoc signed but not notarised, so macOS blocks its first launch. Move `vlt.app` to Applications and open it. On macOS 15 or later, when it's blocked, go to System Settings → Privacy & Security and click *Open Anyway*. On macOS 13 or 14, Control-click the app and choose *Open*. Or clear the download quarantine: `xattr -dr com.apple.quarantine /Applications/vlt.app`.

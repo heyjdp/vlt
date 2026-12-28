@@ -239,8 +239,9 @@ jobs:
   package-macos:
     needs: [lint, workflow-lint, test, vuln]
     if: github.event_name == 'push'
-    # Apple silicon. The app is ad-hoc signed, not notarised.
-    runs-on: macos-15
+    # Apple silicon. The app is ad-hoc signed, not notarised. macOS 26 runners
+    # (the macos-15 pool rarely had a free runner); MACOS_MIN keeps macOS 13.
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
