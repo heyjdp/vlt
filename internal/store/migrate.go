@@ -301,9 +301,9 @@ func (s *Store) removeStaleClaim() {
 }
 
 // commitNewKey runs steps 1–5 of an upgrade, and reports whether the vault
-// now has the new key; this Store then holds it, with the old one as
-// s.keys.retired, and vlt.keycopy.age holds it until a later unlock confirms
-// it.
+// now has the new key; this Store then holds it, with the old one as the
+// retired key (keySet.upgradeTo), and vlt.keycopy.age holds it until a
+// later unlock confirms it.
 func (s *Store) commitNewKey(passphrase string) bool {
 	newKey, err := crypto.GenerateIdentity()
 	if err != nil {
@@ -391,12 +391,13 @@ func (s *Store) commitNewKey(passphrase string) bool {
 }
 
 // holdKeyCopy sets this Store up for a vault whose vlt.age holds an
-// X25519 key (s.keys.vault) while vlt.keycopy.age (data) holds an upgrade's
-// post-quantum key: an older copy put the old key back after the commit,
-// or the upgrade stopped between keeping its keys and the commit. If the
-// key copy opens with passphrase and the retired key it keeps is
-// s.keys.vault, the Store reads with both and upgradeKey writes the new key back;
-// otherwise the upgrade is undone for this Store (ErrUpgradeUndone). Either
+// X25519 key (the vault key) while vlt.keycopy.age (data) holds an
+// upgrade's post-quantum key: an older copy put the old key back after the
+// commit, or the upgrade stopped between keeping its keys and the commit.
+// If the key copy opens with passphrase and the retired key it keeps is the
+// vault key, the Store reads with both (keySet.holdKeyCopy) and upgradeKey
+// writes the new key back (keySet.planRestore); otherwise the upgrade is
+// undone for this Store (keySet.markUndone, ErrUpgradeUndone). Either
 // way, nothing is encrypted to the new key until it is back in vlt.age,
 // since copies of vlt holding the key in vlt.age must read what this one
 // saves.
@@ -492,9 +493,10 @@ func openKeyCopy(fsys vaultFS, loc Location, passphrase string, data []byte, log
 	return s
 }
 
-// restoreUpgrade writes an upgrade's key (s.keys.restoreKey) back to vlt.age,
-// unless vlt.age changed since this Store read it, and reports whether it
-// did. This Store then holds the new key, with the old one as s.keys.retired.
+// restoreUpgrade writes an upgrade's key (keySet.restoreKey) back to
+// vlt.age, unless vlt.age changed since this Store read it, and reports
+// whether it did. This Store then holds the new key, with the old one as
+// the retired key (keySet.restored).
 func (s *Store) restoreUpgrade(ctx context.Context) (bool, error) {
 	if !s.unchanged(keyFile, s.wrappedKey) {
 		s.log.Warn("vault key upgrade not put back: vlt.age changed since unlock", "location", s.loc.String())
@@ -600,7 +602,7 @@ func (s *Store) unmoveKeyCopy(moved bool, data []byte, err error) error {
 }
 
 // unreadableToRetired returns the first secret file encrypted to an X25519
-// key that this Store's X25519 key (s.keys.vault) isn't a recipient of, or "" if
+// key that this Store's X25519 vault key isn't a recipient of, or "" if
 // there is none. Only headers are checked; a file no key could read (its
 // header damaged, or cut short) doesn't count, since replacing vlt.age
 // loses nothing of it. An error means it couldn't tell.
@@ -718,8 +720,8 @@ func (s *Store) migrateFile(passphrase, name string) (bool, error) {
 	return true, s.reencrypt(name, plaintext)
 }
 
-// reencrypt writes plaintext, a secret, back to name encrypted to s.keys.vault,
-// and wipes it.
+// reencrypt writes plaintext, a secret, back to name encrypted to the vault
+// key, and wipes it.
 func (s *Store) reencrypt(name string, plaintext []byte) error {
 	ciphertext, err := s.keys.encrypt(plaintext)
 	crypto.Wipe(plaintext)
