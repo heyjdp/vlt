@@ -87,6 +87,8 @@ type Store struct {
 	restoreKey []byte
 	// undone records that vlt.age holds an X25519 key again after an
 	// upgrade, and this Store can't put the upgrade's key back (ErrUpgradeUndone).
+	// It is set only together with undoneWhy; clearing it leaves undoneWhy
+	// and undoneBy as they were, and UpgradeReport ignores them then.
 	undone bool
 	// undoneBy is the secret file that stopped an upgrade being put back
 	// (see UpgradeReport.BlockedBy).
@@ -94,7 +96,8 @@ type Store struct {
 	// damagedKeyCopy is a vlt.keycopy.age that holds no readable key, which
 	// upgradeKey replaces (see holdKeyCopy).
 	damagedKeyCopy []byte
-	undoneWhy      UndoneReason
+	// undoneWhy says why the upgrade is undone, while undone is set.
+	undoneWhy UndoneReason
 	// oldKeyUnverified records that the X25519 key this Store holds as
 	// s.id is the retired one, assumed to be the one in vlt.age, which this
 	// Store couldn't open (openKeyCopy): it saves nothing until the upgrade

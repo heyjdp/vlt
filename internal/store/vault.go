@@ -757,6 +757,11 @@ func (s *Store) UpgradeReport() UpgradeReport {
 	r := UpgradeReport{Skipped: slices.Clone(s.skipped)}
 	if s.undone {
 		r.Reason, r.BlockedBy = s.undoneWhy, s.undoneBy
+		if r.Reason == NotUndone {
+			// Undone without a recorded reason: report it, with the
+			// advice for the most likely one, rather than hide it.
+			r.Reason = UndoneOtherPassphrase
+		}
 	}
 	return r
 }

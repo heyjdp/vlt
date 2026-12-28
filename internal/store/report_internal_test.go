@@ -21,6 +21,7 @@ func TestUpgradeReport_IsUndoneOnlyWithAReason(t *testing.T) {
 			UpgradeReport{Reason: UndoneOtherKey, BlockedBy: "work/stray.age"},
 			true,
 		},
+		{"undone without a reason", &Store{undone: true}, UpgradeReport{Reason: UndoneOtherPassphrase}, true},
 		{"put back", &Store{undone: false, undoneWhy: UndoneOtherKey, undoneBy: "work/stray.age"}, UpgradeReport{}, false},
 	}
 	for _, tt := range tests {

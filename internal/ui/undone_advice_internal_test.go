@@ -36,6 +36,7 @@ func TestApp_UpgradeReportShowsTheAdviceForItsReason(t *testing.T) {
 		{"another key in vlt.age", store.UpgradeReport{Reason: store.UndoneOtherKey}, "holds a key the upgrade didn't replace", "restore it from a backup"},
 		{"a blocking file", store.UpgradeReport{Reason: store.UndoneOtherKey, BlockedBy: "work/stray.age"}, "work/stray.age", "restore it from a backup"},
 		{"skipped files", store.UpgradeReport{Skipped: []string{"work/a.age", "work/b.age"}}, "2 file(s) could not be decrypted", "post-quantum"},
+		{"skipped file names", store.UpgradeReport{Skipped: []string{"work/a.age", "work/b.age"}}, "work/b.age", "post-quantum"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
