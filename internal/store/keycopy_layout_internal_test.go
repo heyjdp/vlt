@@ -37,8 +37,8 @@ func TestOpen_PutsTheUpgradeBackKeepingTheKeyInVltAgeWhenTheRetiredKeyIsntTheKey
 	}
 
 	s := openAt(t, dir)
-	if s.UpgradeUndone() {
-		t.Error("UpgradeUndone = true; want the upgrade put back")
+	if s.UpgradeReport().Undone() {
+		t.Error("Undone = true; want the upgrade put back")
 	}
 	assertReadable(t, s, "a", "b", "c", "d")
 	s.Close()
@@ -66,8 +66,8 @@ func TestCreate_AStoreOnAnUndoneUpgradesKeySavesWithTheKeyInVltAge(t *testing.T)
 		t.Fatal(err)
 	}
 	t.Cleanup(s.Close)
-	if !s.UpgradeUndone() {
-		t.Fatal("setup: UpgradeUndone = false; want true")
+	if !s.UpgradeReport().Undone() {
+		t.Fatal("setup: Undone = false; want true")
 	}
 	if err := s.Create(context.Background(), &Secret{Version: 1, Type: TypePassword, Name: "e", Group: "work", Value: "pw-e"}); err != nil {
 		t.Fatalf("Create = %v; want it saved with the key in vlt.age", err)
@@ -108,7 +108,7 @@ func TestOpen_AnX25519VaultWithAnUnreadableKeyCopyUnlocksAndLeavesBothFiles(t *t
 	keyBefore := fileBytes(t, filepath.Join(dir, keyFile))
 
 	s := openAt(t, dir, withFS(func(f vaultFS) vaultFS { return unreadableKeyCopy{f} }))
-	if s.UpgradeUndone() {
+	if s.UpgradeReport().Undone() {
 		t.Error("a key copy that couldn't be read is reported as an undone upgrade")
 	}
 	assertReadable(t, s, "a")

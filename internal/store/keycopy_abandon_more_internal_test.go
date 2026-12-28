@@ -115,8 +115,8 @@ func TestUpgrade_AnUpgradeWhoseVltAgeWriteMayHaveLandedKeepsItsKeyCopy(t *testin
 	}
 
 	again := openAt(t, dir)
-	if !again.id.PostQuantum() || again.UpgradeUndone() {
-		t.Errorf("the next unlock: post-quantum %v, reported undone %v; want the upgrade put back", again.id.PostQuantum(), again.UpgradeUndone())
+	if !again.id.PostQuantum() || again.UpgradeReport().Undone() {
+		t.Errorf("the next unlock: post-quantum %v, reported undone %v; want the upgrade put back", again.id.PostQuantum(), again.UpgradeReport().Undone())
 	}
 	assertReadable(t, again, "a", "b")
 }

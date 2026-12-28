@@ -5,8 +5,25 @@ import (
 	"path/filepath"
 	"testing"
 
+	"filippo.io/age"
+
 	"github.com/heyjdp/vlt/internal/crypto"
 )
+
+// x25519 returns a new X25519 vault key, zeroed when the test ends.
+func x25519(t *testing.T) *crypto.Identity {
+	t.Helper()
+	x, err := age.GenerateX25519Identity() //nolint:staticcheck // vlt still reads vaults made with X25519 keys, so tests make them
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := crypto.ParseIdentity([]byte(x.String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(id.Zero)
+	return id
+}
 
 // undoneVault writes, in a new folder, a vault whose upgrade an older copy
 // of vlt undid while changing the passphrase: vlt.age holds an X25519 key
@@ -56,6 +73,10 @@ func (r *appRig) shownDialogWith(text string) bool {
 	return false
 }
 
+// The upgrade report an unlock produces reaches the App: unlocking a vault
+// whose upgrade was undone shows the advice for it. This is the one test
+// that goes from vault files to the dialog; the advice for each report is
+// tested on showUpgradeReport.
 func TestApp_UnlockingAVaultWhoseUpgradeWasUndoneExplainsHowToRecover(t *testing.T) {
 	r := newAppRig(t, atLocation(undoneVault(t)))
 
@@ -64,7 +85,7 @@ func TestApp_UnlockingAVaultWhoseUpgradeWasUndoneExplainsHowToRecover(t *testing
 	if r.locked() {
 		t.Fatalf("the passphrase vlt.age takes must unlock the vault; the screen says %q", r.screenError())
 	}
-	if !r.store().UpgradeUndone() {
+	if !r.store().UpgradeReport().Undone() {
 		t.Fatal("the store does not report the upgrade undone")
 	}
 	if !r.shownDialogWith("passphrase it had before that change") {

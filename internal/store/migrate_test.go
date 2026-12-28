@@ -40,8 +40,8 @@ func TestStore_Open_MigratesLegacyVault(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "vlt.migrating.age")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("migration marker should be removed, stat err = %v", err)
 	}
-	if len(s.SkippedFiles()) != 0 {
-		t.Fatalf("unexpected skipped files: %v", s.SkippedFiles())
+	if len(s.UpgradeReport().Skipped) != 0 {
+		t.Fatalf("unexpected skipped files: %v", s.UpgradeReport().Skipped)
 	}
 
 	// The migrated vault opens as format 2 with the same passphrase.
@@ -94,7 +94,7 @@ func TestStore_Open_LegacyUndecryptableFileIsLeftUntouched(t *testing.T) {
 
 	s := openVault(t, dir, testPass)
 
-	if got := s.SkippedFiles(); len(got) != 1 || got[0] != "work/stray.age" {
+	if got := s.UpgradeReport().Skipped; len(got) != 1 || got[0] != "work/stray.age" {
 		t.Fatalf("expected stray file to be reported as skipped, got %v", got)
 	}
 	after, err := os.ReadFile(strayPath)
@@ -128,7 +128,7 @@ func TestStore_Open_CancelledMigrationCanResume(t *testing.T) {
 	}
 
 	s := openVault(t, dir, testPass)
-	if skipped := s.SkippedFiles(); len(skipped) != 0 {
+	if skipped := s.UpgradeReport().Skipped; len(skipped) != 0 {
 		t.Fatalf("resume skipped files: %v", skipped)
 	}
 	for _, name := range []string{"a", "b"} {

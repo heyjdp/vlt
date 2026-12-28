@@ -29,7 +29,7 @@ import (
 //  4. Write vlt.json, then delete vlt.migrating.age.
 //
 // Files that do not decrypt with the passphrase are left untouched and
-// reported via Store.SkippedFiles: they were already unreadable, and
+// reported via Store.UpgradeReport (Skipped): they were already unreadable, and
 // migration must not destroy data it cannot read. A format-1 migration that
 // fails fails Open. One that vlt 0.1 to 0.3 began has an X25519 key in
 // vlt.migrating.age; it is finished as format 2, then upgraded.
@@ -104,7 +104,7 @@ import (
 //     passphrase opened.
 //   - when the older copy also changed the passphrase, opens with the
 //     passphrase vlt.age now takes, reads what is still on the old key,
-//     and reports the upgrade undone (ErrUpgradeUndone, Store.UpgradeUndone):
+//     and reports the upgrade undone (ErrUpgradeUndone, Store.UpgradeReport):
 //     no new upgrade, no passphrase change, vlt.keycopy.age untouched.
 //     The passphrase from before that change opens vlt.keycopy.age when
 //     vlt.age refuses it and the two files differ (openKeyCopy), which

@@ -193,6 +193,10 @@ Added 2026-12-02, after age's post-quantum notice. Goal: secrets encrypted to a 
 Added 2026-12-14, after the user's server changed address by DHCP and the error screen had nowhere to type the new one. Goal: every start screen takes another location in one box with a drop-down of the recent vaults (the error screen's box holding the location that failed, to correct). Built on the branch `feat/recent-vaults` for 0.5.0 (the go1.27.5 and `pkg/sftp` updates it carried were released in 0.4.2) and merged into `main` on 2026-12-14.
 - [[F55 Open another vault from the start screens]]
 
+### Phase 17: One format-upgrade report
+Added 2026-12-28, from the architecture review of that day (its top recommendation). Goal: the format upgrade's result reaches the UI as one value, so the UI renders it and its tests build it. Built on the branch `refactor/upgrade-report`.
+- [[F56 One format-upgrade report]]
+
 ## Tracker
 
 ![[Roadmap.base]]

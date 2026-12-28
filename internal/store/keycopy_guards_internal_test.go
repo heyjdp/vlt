@@ -53,8 +53,8 @@ func TestOpen_WithTheEarlierPassphraseSavesOnceTheUpgradeIsBack(t *testing.T) {
 	revert(t, dir, oldKey, "their-passphrase", false)
 
 	s := openAt(t, dir)
-	if !s.id.PostQuantum() || s.UpgradeUndone() {
-		t.Fatalf("setup: upgrade put back %v, reported undone %v; want it put back", s.id.PostQuantum(), s.UpgradeUndone())
+	if !s.id.PostQuantum() || s.UpgradeReport().Undone() {
+		t.Fatalf("setup: upgrade put back %v, reported undone %v; want it put back", s.id.PostQuantum(), s.UpgradeReport().Undone())
 	}
 	if err := s.Create(context.Background(), &Secret{Version: 1, Type: TypePassword, Name: "d", Group: "work", Value: "pw-d"}); err != nil {
 		t.Fatalf("Create after the upgrade was put back = %v; want it saved", err)
@@ -82,11 +82,11 @@ func TestOpen_WithTheEarlierPassphraseReportsTheUpgradeUndoneOverAnotherX25519Ke
 	if s.id.PostQuantum() {
 		t.Fatal("the upgrade was put back over another X25519 key")
 	}
-	if !s.UpgradeUndone() {
-		t.Error("UpgradeUndone = false; want true: the upgrade can't be put back")
+	if !s.UpgradeReport().Undone() {
+		t.Error("Undone = false; want true: the upgrade can't be put back")
 	}
-	if got := s.UpgradeBlockedBy(); got == "" || !strings.HasPrefix(got, "work/") {
-		t.Errorf("UpgradeBlockedBy = %q; want the secret file on the other key", got)
+	if got := s.UpgradeReport().BlockedBy; got == "" || !strings.HasPrefix(got, "work/") {
+		t.Errorf("BlockedBy = %q; want the secret file on the other key", got)
 	}
 	if err := s.ChangePassphrase(context.Background(), internalPass, "a-new-passphrase"); !errors.Is(err, ErrUpgradeUndone) || ChangeOf(err) != Unchanged {
 		t.Errorf("ChangePassphrase = %v; want ErrUpgradeUndone, unchanged", err)
@@ -180,8 +180,8 @@ func TestOpen_PutsAVerifiedUpgradeBackDespiteASecretOnAForeignX25519Key(t *testi
 	writeSecretsTo(t, dir, foreign, "z")
 
 	s := openAt(t, dir)
-	if !s.id.PostQuantum() || s.UpgradeUndone() {
-		t.Errorf("upgrade put back %v, reported undone %v; want it put back", s.id.PostQuantum(), s.UpgradeUndone())
+	if !s.id.PostQuantum() || s.UpgradeReport().Undone() {
+		t.Errorf("upgrade put back %v, reported undone %v; want it put back", s.id.PostQuantum(), s.UpgradeReport().Undone())
 	}
 	assertReadable(t, s, "a", "b", "c")
 }

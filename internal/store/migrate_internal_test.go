@@ -111,7 +111,7 @@ func TestMigration_ResumesAfterCrashMidway(t *testing.T) {
 			t.Fatalf("Get %q: %v", name, err)
 		}
 	}
-	if skipped := s.SkippedFiles(); len(skipped) != 0 {
+	if skipped := s.UpgradeReport().Skipped; len(skipped) != 0 {
 		t.Fatalf("already-migrated file was treated as undecryptable: %v", skipped)
 	}
 	firstNow, err := os.ReadFile(paths[0])
@@ -402,8 +402,8 @@ func TestMigration_MigratesAGroupHoldingASecretNamedVlt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(secrets.Secrets) != 2 || len(s.SkippedFiles()) != 0 {
-		t.Fatalf("listed %d secrets, skipped %v; want both migrated", len(secrets.Secrets), s.SkippedFiles())
+	if len(secrets.Secrets) != 2 || len(s.UpgradeReport().Skipped) != 0 {
+		t.Fatalf("listed %d secrets, skipped %v; want both migrated", len(secrets.Secrets), s.UpgradeReport().Skipped)
 	}
 }
 
@@ -430,7 +430,7 @@ func TestMigration_LeavesANestedVaultsKeyAlone(t *testing.T) {
 	if !bytes.Equal(before, fileBytes(t, nestedKey)) {
 		t.Fatal("migration rewrote the nested vault's vlt.age")
 	}
-	if len(s.SkippedFiles()) != 1 {
-		t.Fatalf("the nested key should be reported as skipped, got %v", s.SkippedFiles())
+	if len(s.UpgradeReport().Skipped) != 1 {
+		t.Fatalf("the nested key should be reported as skipped, got %v", s.UpgradeReport().Skipped)
 	}
 }

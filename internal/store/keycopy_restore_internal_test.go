@@ -39,7 +39,7 @@ func TestOpen_ADamagedFileDoesntStopTheUpgradeBeingPutBackForever(t *testing.T) 
 
 	for unlock := 1; unlock <= 2; unlock++ {
 		s := openAt(t, dir) // the passphrase from before the older copy's change
-		putBack, undone := s.id.PostQuantum(), s.UpgradeUndone()
+		putBack, undone := s.id.PostQuantum(), s.UpgradeReport().Undone()
 		s.Close()
 		<-s.Closed()
 		if !putBack || undone {

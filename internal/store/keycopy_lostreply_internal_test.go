@@ -73,8 +73,8 @@ func TestUpgrade_ALostReplyKeyCopyAnotherCopyPutInVltAgeIsKept(t *testing.T) {
 		t.Errorf("%s no longer holds the key in vlt.age", keyCopyFile)
 	}
 	again := openAt(t, dir)
-	if !again.id.PostQuantum() || again.UpgradeUndone() {
-		t.Errorf("the next unlock: post-quantum %v, reported undone %v; want the upgraded vault", again.id.PostQuantum(), again.UpgradeUndone())
+	if !again.id.PostQuantum() || again.UpgradeReport().Undone() {
+		t.Errorf("the next unlock: post-quantum %v, reported undone %v; want the upgraded vault", again.id.PostQuantum(), again.UpgradeReport().Undone())
 	}
 	assertReadable(t, again, "a", "b")
 }
@@ -116,8 +116,8 @@ func TestUpgrade_ALostReplyKeyCopyWithVltAgeUnchangedFinishesTheUpgradeNextUnloc
 	}
 
 	again := openAt(t, dir)
-	if !again.id.PostQuantum() || again.UpgradeUndone() {
-		t.Fatalf("the next unlock: post-quantum %v, reported undone %v; want the upgrade finished", again.id.PostQuantum(), again.UpgradeUndone())
+	if !again.id.PostQuantum() || again.UpgradeReport().Undone() {
+		t.Fatalf("the next unlock: post-quantum %v, reported undone %v; want the upgrade finished", again.id.PostQuantum(), again.UpgradeReport().Undone())
 	}
 	if !bytes.Equal(fileBytes(t, filepath.Join(dir, keyFile)), kept) {
 		t.Error("the next unlock upgraded to a fresh key, not the one the key copy kept")

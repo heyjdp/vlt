@@ -112,8 +112,8 @@ func TestNewPassphraseAfterAbandonedUpgradeIsntStuck(t *testing.T) {
 		if !s.id.PostQuantum() {
 			t.Error("the vault wasn't upgraded")
 		}
-		if s.UpgradeUndone() {
-			t.Errorf("UpgradeUndone with reason %v, though no upgrade committed and every secret is readable", s.UpgradeUndoneReason())
+		if s.UpgradeReport().Undone() {
+			t.Errorf("Undone with reason %v, though no upgrade committed and every secret is readable", s.UpgradeReport().Reason)
 		}
 		if err := s.ChangePassphrase(context.Background(), newPass, "third-passphrase"); err != nil {
 			t.Errorf("ChangePassphrase = %v; the user can't change the passphrase", err)
@@ -181,8 +181,8 @@ func TestACutShortKeyCopyDoesntLeaveTheVaultStuck(t *testing.T) {
 
 			s := openAt(t, dir)
 			assertReadable(t, s, "a", "b")
-			if s.UpgradeUndone() {
-				t.Errorf("UpgradeUndone (reason %v) for a key copy that holds no key; no upgrade committed", s.UpgradeUndoneReason())
+			if s.UpgradeReport().Undone() {
+				t.Errorf("Undone (reason %v) for a key copy that holds no key; no upgrade committed", s.UpgradeReport().Reason)
 			}
 			if err := s.ChangePassphrase(context.Background(), internalPass, "next-passphrase"); err != nil {
 				t.Errorf("ChangePassphrase = %v; want the change made", err)

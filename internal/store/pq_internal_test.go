@@ -147,7 +147,7 @@ func TestOpen_UpgradesAFormat2VaultToAPostQuantumKey(t *testing.T) {
 	if derivations != 2 {
 		t.Errorf("upgrade ran %d scrypt derivations; want 2 (unlock, wrap the new key)", derivations)
 	}
-	if skipped := s.SkippedFiles(); len(skipped) != 0 {
+	if skipped := s.UpgradeReport().Skipped; len(skipped) != 0 {
 		t.Errorf("skipped %v", skipped)
 	}
 	assertReadable(t, s, "a", "b", "c")
@@ -307,7 +307,7 @@ func TestOpen_FinishesAFormat1MigrationAnEarlierVltBeganAndUpgradesItAtTheNextUn
 	}
 
 	s := openAt(t, dir)
-	if skipped := s.SkippedFiles(); len(skipped) != 0 {
+	if skipped := s.UpgradeReport().Skipped; len(skipped) != 0 {
 		t.Errorf("skipped %v", skipped)
 	}
 	for _, name := range []string{"a", "b", "c"} {

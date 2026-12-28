@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"slices"
 	"syscall"
 
 	"github.com/heyjdp/vlt/internal/crypto"
@@ -287,7 +288,7 @@ func create(fsys vaultFS, loc Location, passphrase string, log *slog.Logger, o o
 // fails Open only if ctx is cancelled. A copy of the new key is kept in
 // vlt.keycopy.age, so that an older copy of vlt that puts the old key
 // back in vlt.age is undone, as migrate.go describes (see
-// Store.UpgradeUndone). A legacy format-1 vault is migrated
+// Store.UpgradeReport). A legacy format-1 vault is migrated
 // in place first, costing about one scrypt per secret, once; an
 // interrupted one is resumed, and one that fails fails Open. Open returns
 // ErrWrongPassphrase if the
@@ -702,24 +703,8 @@ func (s *Store) Closed() <-chan struct{} {
 	return s.closed
 }
 
-// SkippedFiles lists legacy secret files, relative to the vault directory,
-// that could not be decrypted with the passphrase during migration and were
-// left untouched.
-func (s *Store) SkippedFiles() []string {
-	return s.skipped
-}
-
-// UpgradeUndone reports that an older copy of vlt (0.1 to 0.3) put the
-// vault's previous key back in vlt.age after this version upgraded it to a
-// post-quantum key, and this Store can't put the upgrade back: some
-// secrets can't be read (ErrUpgradeUndone), and the passphrase can't be
-// changed. See ErrUpgradeUndone for how to recover them.
-func (s *Store) UpgradeUndone() bool {
-	return s.undone
-}
-
 // UndoneReason says why a Store can't put back an upgrade an older copy of
-// vlt undid (see Store.UpgradeUndone).
+// vlt undid (see UpgradeReport).
 type UndoneReason int
 
 const (
@@ -736,25 +721,44 @@ const (
 	UndoneNoRetiredKey
 	// UndoneOtherKey means vlt.age holds an X25519 key other than the one the
 	// upgrade replaced, or a secret is encrypted to one (see
-	// UpgradeBlockedBy), which only vlt.age may still hold.
+	// UpgradeReport.BlockedBy), which only vlt.age may still hold.
 	UndoneOtherKey
 )
 
-// UpgradeUndoneReason says why UpgradeUndone is true, or NotUndone.
-func (s *Store) UpgradeUndoneReason() UndoneReason {
-	if !s.undone {
-		return NotUndone
-	}
-	return s.undoneWhy
+// UpgradeReport says what the format upgrade did, or couldn't do, when a
+// Store was opened. The zero value reports nothing to tell.
+type UpgradeReport struct {
+	// Skipped lists legacy secret files, relative to the vault, that a
+	// format-1 migration could not decrypt with the passphrase and left
+	// untouched.
+	Skipped []string
+	// Reason is NotUndone, or why this Store can't put back the vault's
+	// upgrade to a post-quantum key, which an older copy of vlt (0.1 to
+	// 0.3) undid by putting the previous key back in vlt.age. While it is
+	// undone, some secrets can't be read (ErrUpgradeUndone) and the
+	// passphrase can't be changed.
+	Reason UndoneReason
+	// BlockedBy is, when Reason is UndoneOtherKey because a secret file is
+	// encrypted to an X25519 key other than the one the upgrade replaced,
+	// that file, relative to the vault; otherwise "". vlt won't put the
+	// upgrade back over vlt.age, which may be the only file holding that
+	// key.
+	BlockedBy string
 }
 
-// UpgradeBlockedBy returns, when the upgrade is undone because a secret
-// file is encrypted to an X25519 key other than the one the upgrade
-// replaced, that file, relative to the vault; otherwise "". vlt won't put
-// the upgrade back over vlt.age, which may be the only file holding that
-// key.
-func (s *Store) UpgradeBlockedBy() string {
-	return s.undoneBy
+// Undone reports whether the upgrade is undone (Reason isn't NotUndone).
+func (r UpgradeReport) Undone() bool {
+	return r.Reason != NotUndone
+}
+
+// UpgradeReport returns what the format upgrade did, or couldn't do, when
+// s was opened.
+func (s *Store) UpgradeReport() UpgradeReport {
+	r := UpgradeReport{Skipped: slices.Clone(s.skipped)}
+	if s.undone {
+		r.Reason, r.BlockedBy = s.undoneWhy, s.undoneBy
+	}
+	return r
 }
 
 // loadRetired returns the vault's previous key, kept in vlt.retired.age

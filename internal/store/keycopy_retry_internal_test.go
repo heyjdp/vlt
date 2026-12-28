@@ -39,7 +39,7 @@ func TestOpen_WithTheEarlierPassphraseRetriesACheckItCouldntMake(t *testing.T) {
 
 			var tries atomic.Int32
 			s := openAt(t, dir, withFS(func(f vaultFS) vaultFS { return tc.wrap(f, &tries) }))
-			putBack, undone := s.id.PostQuantum(), s.UpgradeUndone()
+			putBack, undone := s.id.PostQuantum(), s.UpgradeReport().Undone()
 			s.Close()
 			<-s.Closed()
 			if tries.Load() == 0 {
@@ -49,16 +49,16 @@ func TestOpen_WithTheEarlierPassphraseRetriesACheckItCouldntMake(t *testing.T) {
 				t.Error("the upgrade was put back although a secret couldn't be checked")
 			}
 			if undone {
-				t.Error("UpgradeUndone = true; want false: no secret was found on another key, the check is retried")
+				t.Error("Undone = true; want false: no secret was found on another key, the check is retried")
 			}
 			if !bytes.Equal(keyBefore, fileBytes(t, filepath.Join(dir, keyFile))) {
 				t.Error("vlt.age was replaced although a secret couldn't be checked")
 			}
 
 			again := openAt(t, dir)
-			if !again.id.PostQuantum() || again.UpgradeUndone() {
+			if !again.id.PostQuantum() || again.UpgradeReport().Undone() {
 				t.Errorf("the next unlock: upgrade put back %v, reported undone %v; want it put back",
-					again.id.PostQuantum(), again.UpgradeUndone())
+					again.id.PostQuantum(), again.UpgradeReport().Undone())
 			}
 			assertReadable(t, again, "a", "b", "c")
 		})
@@ -103,8 +103,8 @@ func TestOpen_ACancelledUnlockStopsTheCheckBeforeTheUpgradeIsPutBack(t *testing.
 	}
 
 	again := openAt(t, dir)
-	if !again.id.PostQuantum() || again.UpgradeUndone() {
+	if !again.id.PostQuantum() || again.UpgradeReport().Undone() {
 		t.Errorf("the next unlock: upgrade put back %v, reported undone %v; want it put back",
-			again.id.PostQuantum(), again.UpgradeUndone())
+			again.id.PostQuantum(), again.UpgradeReport().Undone())
 	}
 }

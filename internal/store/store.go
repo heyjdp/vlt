@@ -89,7 +89,7 @@ type Store struct {
 	// upgrade, and this Store can't put the upgrade's key back (ErrUpgradeUndone).
 	undone bool
 	// undoneBy is the secret file that stopped an upgrade being put back
-	// (see UpgradeBlockedBy).
+	// (see UpgradeReport.BlockedBy).
 	undoneBy string
 	// damagedKeyCopy is a vlt.keycopy.age that holds no readable key, which
 	// upgradeKey replaces (see holdKeyCopy).
@@ -500,7 +500,7 @@ func (s *Store) decrypt(ciphertext []byte) ([]byte, error) {
 // vlt.retired.age is lost, secrets on the previous key can't be read, and
 // saving is refused, since vlt.age is the only file left holding that key.
 // ChangePassphrase returns it too, unchanged, since a new passphrase would
-// lose the way back. See Store.UpgradeUndone.
+// lose the way back. See Store.UpgradeReport.
 var ErrUpgradeUndone = errors.New("an older copy of vlt undid this vault's upgrade to a post-quantum key, and this passphrase reads only some of its secrets; if it changed the passphrase, quit older copies and unlock with the passphrase from before that change")
 
 // errNoRetiredKey marks a file encrypted to an X25519 key in a vault whose

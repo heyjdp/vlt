@@ -9,7 +9,7 @@ import (
 
 func TestUpgradeUndoneMessage_NamesTheFileThatBlocksTheUpgrade(t *testing.T) {
 	t.Parallel()
-	got := upgradeUndoneMessage(store.UndoneOtherKey, "work/stray.age")
+	got := upgradeUndoneMessage(store.UpgradeReport{Reason: store.UndoneOtherKey, BlockedBy: "work/stray.age"})
 	for _, want := range []string{"work/stray.age", "isn't one of this vault's secrets, move the file out"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("message = %q; want it to say %q", got, want)
@@ -32,7 +32,7 @@ func TestUpgradeUndoneMessage_SaysWhatToDoForEachReason(t *testing.T) {
 		{store.UndoneOtherKey, "holds a key the upgrade didn't replace", "restore"},
 	}
 	for _, tt := range tests {
-		got := upgradeUndoneMessage(tt.why, "")
+		got := upgradeUndoneMessage(store.UpgradeReport{Reason: tt.why})
 		if !strings.Contains(got, tt.want) || strings.Contains(got, tt.notWant) {
 			t.Errorf("message for %d = %q; want it to say %q and not %q", tt.why, got, tt.want, tt.notWant)
 		}
