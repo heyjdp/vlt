@@ -7,7 +7,7 @@ aliases:
 tags:
   - fix
 severity: low
-status: in-progress
+status: done
 phase: 18
 area: ui
 review_finding: "Architecture review (2026-12-28), candidate 3: one module for the open vault's secrets; an import could run alongside a save or delete"
@@ -67,7 +67,7 @@ Built on the branch `refactor/vault-secrets`, on top of `refactor/upgrade-report
 - [x] Independent code review: no bugs; the fix covers every secret-changing path, and the taken-file reading matches both old call sites (a bare `ErrSecretExists` is never returned)
 - [x] Tests and tooling review: the fix test fails without the fix; moving the list's load-error test to the fake had lost the check that an unlistable vault folder fails `Contents`, now a store test (`TestStore_Contents_FailsWhenTheVaultFolderCannotBeListed`); the taken-file table runs on the fake and on a real vault, so the fake can't drift there. Not covered, as before this change: "Saving…" and the disabled Save while a change runs
 - [x] Documentation review: CHANGELOG wording, the [[Architecture Overview]], follow-up line in [[F41 Operations]], this note's links
-- [ ] Merged into `main`
+- [x] Merged into `main` (2026-12-28)
 
 ## Related
 - [[F41 Operations]]

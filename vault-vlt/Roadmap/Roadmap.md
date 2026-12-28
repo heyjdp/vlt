@@ -194,11 +194,11 @@ Added 2026-12-14, after the user's server changed address by DHCP and the error 
 - [[F55 Open another vault from the start screens]]
 
 ### Phase 17: One format-upgrade report
-Added 2026-12-28, from the architecture review of that day (its top recommendation). Goal: the format upgrade's result reaches the UI as one value, so the UI renders it and its tests build it. Built on the branch `refactor/upgrade-report`.
+Added 2026-12-28, from the architecture review of that day (its top recommendation). Goal: the format upgrade's result reaches the UI as one value, so the UI renders it and its tests build it. Built on the branch `refactor/upgrade-report` and merged into `main` on 2026-12-28.
 - [[F56 One format-upgrade report]]
 
 ### Phase 18: Vault key set and vault secrets
-Added 2026-12-28, from the same architecture review (candidates 2 and 3). Goal: the store's key state behind one module that answers which key opens a file and what this Store may do, and one UI module for the open vault's secrets that runs every secret change one at a time. Built on the branches `refactor/vault-key-set` and `refactor/vault-secrets`, combined in `refactor/key-set-and-secrets`; it also fixes an import that could run at the same time as a save or delete.
+Added 2026-12-28, from the same architecture review (candidates 2 and 3). Goal: the store's key state behind one module that answers which key opens a file and what this Store may do, and one UI module for the open vault's secrets that runs every secret change one at a time. Built on the branches `refactor/vault-key-set` and `refactor/vault-secrets`, combined in `refactor/key-set-and-secrets` and merged into `main` on 2026-12-28; it also fixes an import that could run at the same time as a save or delete.
 - [[F57 Vault key set]]
 - [[F58 Vault secrets module]]
 

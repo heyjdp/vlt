@@ -7,7 +7,7 @@ aliases:
 tags:
   - fix
 severity: low
-status: in-progress
+status: done
 phase: 17
 area: store
 review_finding: "Architecture review (2026-12-28), candidate 1: the format upgrade's result crossed into the UI as four accessors"
@@ -68,7 +68,7 @@ Built on the branch `refactor/upgrade-report`, from the architecture review of 2
 - [x] Independent code review: no bugs; an undone upgrade with no recorded reason is now reported rather than hidden, and the rule is written on the field
 - [x] Tests and tooling review: no store coverage lost; three surviving UI mutants (the report cut to its reason, `Skipped` dropped, file names dropped) are killed by the two end-to-end tests and the named-files row
 - [x] Documentation review: DESIGN's `vault.go` entry, this note's files and tests, a follow-up line in [[F54 Post-quantum vault key]]
-- [ ] Merged into `main`
+- [x] Merged into `main` (2026-12-28)
 
 ## Related
 - [[F54 Post-quantum vault key]]
