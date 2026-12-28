@@ -202,15 +202,12 @@ func (s *Store) Update(ctx context.Context, secret *Secret) error {
 }
 
 // seal sets the secret's group label, stamps its timestamps, and returns its
-// ciphertext. The caller has already validated and trimmed the name.
+// ciphertext, unless the key set refuses saves (keySet.maySave), which it
+// asks first, leaving the secret as it was. The caller has already
+// validated and trimmed the name.
 func (s *Store) seal(secret *Secret) ([]byte, error) {
-	if s.keys.restoreKey != nil && s.keys.oldKeyUnverified {
-		return nil, errRestorePending
-	}
-	if s.keys.undone && s.keys.vault.PostQuantum() {
-		// vlt.age holds an X25519 key this Store doesn't have: copies
-		// holding it couldn't read what this one saved.
-		return nil, ErrUpgradeUndone
+	if err := s.keys.maySave(); err != nil {
+		return nil, err
 	}
 	secret.Group = GroupLabel(secret.Group)
 	secret.ModifiedAt = time.Now().UTC()
@@ -225,7 +222,7 @@ func (s *Store) seal(secret *Secret) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("marshal: %w", err)
 	}
-	ciphertext, err := crypto.Encrypt(s.keys.vault, plaintext)
+	ciphertext, err := s.keys.encrypt(plaintext)
 	crypto.Wipe(plaintext)
 	if err != nil {
 		return nil, fmt.Errorf("encrypt: %w", err)
@@ -412,7 +409,7 @@ func (s *Store) readSecret(name string) (*Secret, error) {
 // type, whose name and group give back the path it was read from; a secret
 // sharing its slug with another name (see Update) still matches.
 func (s *Store) openSecret(file string, ciphertext []byte) (*Secret, error) {
-	plaintext, err := s.decrypt(ciphertext)
+	plaintext, err := s.keys.open(ciphertext)
 	if err != nil {
 		return nil, err
 	}
@@ -437,31 +434,6 @@ func (s *Store) openSecret(file string, ciphertext []byte) (*Secret, error) {
 		return nil, fmt.Errorf("%w: it belongs at %s", errMisplaced, want)
 	}
 	return &secret, nil
-}
-
-// decrypt decrypts a vault file: a file encrypted to an X25519 key in a
-// post-quantum vault with the retired key (errNoRetiredKey if there is
-// none); a post-quantum file in a vault whose key an older copy put back
-// with the key copy's key (ErrUpgradeUndone if there is none); and any
-// other file with the vault key.
-func (s *Store) decrypt(ciphertext []byte) ([]byte, error) {
-	to := crypto.RecipientsOf(ciphertext)
-	switch {
-	case to.X25519 && s.keys.vault.PostQuantum():
-		switch {
-		case s.keys.retired != nil:
-		case s.keys.undone:
-			return nil, ErrUpgradeUndone
-		default:
-			return nil, errNoRetiredKey
-		}
-		return crypto.Decrypt(s.keys.retired, ciphertext)
-	case s.keys.pqKey != nil && to.PostQuantum:
-		return crypto.Decrypt(s.keys.pqKey, ciphertext)
-	case s.keys.undone && !s.keys.vault.PostQuantum() && to.PostQuantum:
-		return nil, ErrUpgradeUndone
-	}
-	return crypto.Decrypt(s.keys.vault, ciphertext)
 }
 
 // ErrUpgradeUndone is returned for a secret this Store can't read because
@@ -645,7 +617,7 @@ func (s *Store) compareCopied(dst vaultFS, name string) (copiedState, error) {
 	case name == formatFile || name == retiredFile || name == keyCopyFile:
 		return copiedForeign, nil
 	}
-	plaintext, err := s.decrypt(theirs)
+	plaintext, err := s.keys.open(theirs)
 	if errors.Is(err, crypto.ErrIdentityZeroed) {
 		return 0, err // closed (locked) meanwhile: no answer
 	}

@@ -723,7 +723,7 @@ func (s *Store) migrateFile(passphrase, name string) (bool, error) {
 // reencrypt writes plaintext, a secret, back to name encrypted to s.keys.vault,
 // and wipes it.
 func (s *Store) reencrypt(name string, plaintext []byte) error {
-	ciphertext, err := crypto.Encrypt(s.keys.vault, plaintext)
+	ciphertext, err := s.keys.encrypt(plaintext)
 	crypto.Wipe(plaintext)
 	if err != nil {
 		return err

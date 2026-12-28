@@ -558,11 +558,8 @@ func (s *Store) ChangePassphrase(ctx context.Context, oldPass, newPass string) e
 // changePassphrase is ChangePassphrase's work. A vault key zeroed meanwhile
 // is ErrClosed.
 func (s *Store) changePassphrase(ctx context.Context, oldPass, newPass string) error {
-	switch {
-	case s.keys.undone:
-		return ErrUpgradeUndone
-	case s.keys.restoreKey != nil:
-		return errRestorePending
+	if err := s.keys.mayChangePassphrase(); err != nil {
+		return err
 	}
 	data, err := s.fs.ReadFile(keyFile)
 	if err != nil {
@@ -651,12 +648,7 @@ func closedIfZeroed(err error) error {
 // storage: the Store can no longer read or write secrets. Close is still
 // needed to release the lock file and the connection.
 func (s *Store) ZeroKey() {
-	s.keys.vault.Zero()
-	for _, key := range []*crypto.Identity{s.keys.retired, s.keys.pqKey} {
-		if key != nil {
-			key.Zero()
-		}
-	}
+	s.keys.zero()
 }
 
 // Close zeroes the vault key at once, then releases the vault's lock file
@@ -739,14 +731,7 @@ func (r UpgradeReport) Undone() bool {
 // s was opened.
 func (s *Store) UpgradeReport() UpgradeReport {
 	r := UpgradeReport{Skipped: slices.Clone(s.skipped)}
-	if s.keys.undone {
-		r.Reason, r.BlockedBy = s.keys.undoneWhy, s.keys.undoneBy
-		if r.Reason == NotUndone {
-			// Undone without a recorded reason: report it, with the
-			// advice for the most likely one, rather than hide it.
-			r.Reason = UndoneOtherPassphrase
-		}
-	}
+	r.Reason, r.BlockedBy = s.keys.undoneStatus()
 	return r
 }
 

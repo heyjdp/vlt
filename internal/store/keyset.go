@@ -46,3 +46,91 @@ type keySet struct {
 	// (see UpgradeReport.BlockedBy).
 	undoneBy string
 }
+
+// open decrypts a vault file: a file encrypted to an X25519 key in a
+// post-quantum vault with the retired key (errNoRetiredKey if there is
+// none); a post-quantum file in a vault whose key an older copy put back
+// with the key copy's key (ErrUpgradeUndone if there is none); and any
+// other file with the vault key.
+func (k *keySet) open(ciphertext []byte) ([]byte, error) {
+	to := crypto.RecipientsOf(ciphertext)
+	switch {
+	case to.X25519 && k.vault.PostQuantum():
+		switch {
+		case k.retired != nil:
+		case k.undone:
+			return nil, ErrUpgradeUndone
+		default:
+			return nil, errNoRetiredKey
+		}
+		return crypto.Decrypt(k.retired, ciphertext)
+	case k.pqKey != nil && to.PostQuantum:
+		return crypto.Decrypt(k.pqKey, ciphertext)
+	case k.undone && !k.vault.PostQuantum() && to.PostQuantum:
+		return nil, ErrUpgradeUndone
+	}
+	return crypto.Decrypt(k.vault, ciphertext)
+}
+
+// maySave returns nil if a secret may be saved with the vault key, and
+// otherwise why not: errRestorePending while the vault key is the retired
+// one, only assumed to be vlt.age's (oldKeyUnverified) and the upgrade is
+// still to be put back; ErrUpgradeUndone when the upgrade is undone and the
+// vault key is post-quantum, since vlt.age then holds an X25519 key this
+// Store doesn't have, and copies holding it couldn't read what this one
+// saved.
+func (k *keySet) maySave() error {
+	if k.restoreKey != nil && k.oldKeyUnverified {
+		return errRestorePending
+	}
+	if k.undone && k.vault.PostQuantum() {
+		return ErrUpgradeUndone
+	}
+	return nil
+}
+
+// encrypt encrypts plaintext to the vault key. It doesn't ask maySave:
+// a save asks first, and a format-1 migration or an upgrade's rewrite runs
+// only in states maySave allows.
+func (k *keySet) encrypt(plaintext []byte) ([]byte, error) {
+	return crypto.Encrypt(k.vault, plaintext)
+}
+
+// mayChangePassphrase returns nil if the passphrase may be changed, and
+// otherwise why not: ErrUpgradeUndone while the upgrade is undone, since a
+// new passphrase would lose the way back, and errRestorePending while the
+// upgrade's key is still to be written back to vlt.age.
+func (k *keySet) mayChangePassphrase() error {
+	switch {
+	case k.undone:
+		return ErrUpgradeUndone
+	case k.restoreKey != nil:
+		return errRestorePending
+	}
+	return nil
+}
+
+// undoneStatus returns why the upgrade is undone for this Store and the
+// secret file that blocks putting it back (see UpgradeReport), or
+// NotUndone and "" if it isn't undone.
+func (k *keySet) undoneStatus() (UndoneReason, string) {
+	if !k.undone {
+		return NotUndone, ""
+	}
+	if k.undoneWhy == NotUndone {
+		// Undone without a recorded reason: report it, with the
+		// advice for the most likely one, rather than hide it.
+		return UndoneOtherPassphrase, k.undoneBy
+	}
+	return k.undoneWhy, k.undoneBy
+}
+
+// zero zeroes every key the set holds.
+func (k *keySet) zero() {
+	k.vault.Zero()
+	for _, key := range []*crypto.Identity{k.retired, k.pqKey} {
+		if key != nil {
+			key.Zero()
+		}
+	}
+}
