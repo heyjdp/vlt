@@ -37,8 +37,8 @@ type keySet struct {
 	rekeepRetired bool
 	// undone records that vlt.age holds an X25519 key again after an
 	// upgrade, and this Store can't put the upgrade's key back (ErrUpgradeUndone).
-	// It is set only together with undoneWhy; clearing it leaves undoneWhy
-	// and undoneBy as they were, and UpgradeReport ignores them then.
+	// Only markUndone sets it, together with undoneWhy and undoneBy, and
+	// nothing clears it; undoneStatus ignores those two without it.
 	undone bool
 	// undoneWhy says why the upgrade is undone, while undone is set.
 	undoneWhy UndoneReason
@@ -133,4 +133,84 @@ func (k *keySet) zero() {
 			key.Zero()
 		}
 	}
+}
+
+// postQuantum reports whether the vault key is post-quantum: false for a
+// format-2 vault's X25519 key, which upgradeKey replaces, and while vlt.age
+// holds an X25519 key again after an upgrade.
+func (k *keySet) postQuantum() bool {
+	return k.vault.PostQuantum()
+}
+
+// hasRetired reports whether the set holds a retired key.
+func (k *keySet) hasRetired() bool {
+	return k.retired != nil
+}
+
+// holdsKeyCopy reports whether the set holds the key copy's post-quantum
+// key beside an X25519 vault key.
+func (k *keySet) holdsKeyCopy() bool {
+	return k.pqKey != nil
+}
+
+// restorePending reports whether the key copy is still to be written back
+// to vlt.age (restoreUpgrade).
+func (k *keySet) restorePending() bool {
+	return k.restoreKey != nil
+}
+
+// The transitions below are made only while Open sets the Store up, before
+// it is returned.
+
+// holdRetired keeps old, the retired key read from vlt.retired.age, beside
+// a post-quantum vault key; nil means there is none.
+func (k *keySet) holdRetired(old *crypto.Identity) {
+	k.retired = old
+}
+
+// upgradeTo makes next, a post-quantum key just committed to vlt.age, the
+// vault key, and the X25519 key it replaced the retired key (commitNewKey).
+func (k *keySet) upgradeTo(next *crypto.Identity) {
+	k.vault, k.retired = next, k.vault
+}
+
+// holdKeyCopy holds next, the key copy's post-quantum key, beside the
+// X25519 vault key in vlt.age (Store.holdKeyCopy): it reads files
+// encrypted to it, and nothing is encrypted to it.
+func (k *keySet) holdKeyCopy(next *crypto.Identity) {
+	k.pqKey = next
+}
+
+// planRestore records that wrapped, vlt.keycopy.age, is to be written back
+// to vlt.age (restoreUpgrade), with vlt.retired.age written again first
+// from the vault key if rekeepRetired.
+func (k *keySet) planRestore(wrapped []byte, rekeepRetired bool) {
+	k.restoreKey, k.rekeepRetired = wrapped, rekeepRetired
+}
+
+// assumeOldKey sets up a set opened through the key copy (openKeyCopy):
+// its post-quantum vault key is held as the key copy's key instead, and
+// old, the retired key, becomes the vault key, assumed to be the X25519 key
+// in vlt.age, which the passphrase didn't open. keyCopy is to be written
+// back to vlt.age, and nothing is saved until it is (maySave).
+func (k *keySet) assumeOldKey(old *crypto.Identity, keyCopy []byte) {
+	k.vault, k.pqKey, k.restoreKey, k.oldKeyUnverified = old, k.vault, keyCopy, true
+}
+
+// markUndone records that the upgrade is undone for this Store, why, and
+// the secret file that blocks putting it back ("" if none).
+func (k *keySet) markUndone(why UndoneReason, blockedBy string) {
+	k.undone, k.undoneWhy, k.undoneBy = true, why, blockedBy
+}
+
+// restored records that restoreUpgrade wrote the key copy back to vlt.age,
+// and returns what it wrote: the key copy's key, if held, becomes the
+// vault key, and the X25519 vault key the retired key.
+func (k *keySet) restored() []byte {
+	if k.pqKey != nil {
+		k.vault, k.retired, k.pqKey = k.pqKey, k.vault, nil
+	}
+	wrapped := k.restoreKey
+	k.restoreKey, k.oldKeyUnverified = nil, false
+	return wrapped
 }

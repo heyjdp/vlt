@@ -235,7 +235,7 @@ func (s *Store) upgradeKey(ctx context.Context, passphrase string) error {
 	// holds the lock; a copy upgrading meanwhile notices before its commit.
 	s.removeStaleClaim()
 	if !s.holdsLock() {
-		if !s.keys.vault.PostQuantum() {
+		if !s.keys.postQuantum() {
 			s.log.Info("vault key upgrade postponed: the vault is open elsewhere, or its lock could not be taken",
 				"location", s.loc.String())
 		}
@@ -245,7 +245,7 @@ func (s *Store) upgradeKey(ctx context.Context, passphrase string) error {
 		return fmt.Errorf("store.upgrade: %w", err)
 	}
 	switch {
-	case s.keys.restoreKey != nil:
+	case s.keys.restorePending():
 		done, err := s.restoreUpgrade(ctx)
 		if err != nil || !done {
 			return err
@@ -253,7 +253,7 @@ func (s *Store) upgradeKey(ctx context.Context, passphrase string) error {
 	case s.keys.undone:
 		s.log.Warn("vault key upgrade postponed: an older copy of vlt undid the last one", "location", s.loc.String())
 		return nil
-	case s.keys.pqKey != nil:
+	case s.keys.holdsKeyCopy():
 		// A key copy this Store can't put back yet: no new upgrade over it.
 		return nil
 	case s.damagedKeyCopy != nil:
@@ -267,17 +267,17 @@ func (s *Store) upgradeKey(ctx context.Context, passphrase string) error {
 		if !s.commitNewKey(passphrase) {
 			return nil
 		}
-	case !s.keys.vault.PostQuantum() && s.migrated:
+	case !s.keys.postQuantum() && s.migrated:
 		// An older copy of vlt may be finishing the same format-1 migration,
 		// and would put this key back in vlt.age after the commit.
 		s.log.Info("vault key upgrade postponed to the next unlock, after a format-1 migration", "location", s.loc.String())
 		return nil
-	case !s.keys.vault.PostQuantum():
+	case !s.keys.postQuantum():
 		if !s.commitNewKey(passphrase) {
 			return nil
 		}
 	}
-	if s.rewritePending && s.keys.retired != nil {
+	if s.rewritePending && s.keys.hasRetired() {
 		return s.rewriteRetired(ctx)
 	}
 	return nil
@@ -376,8 +376,9 @@ func (s *Store) commitNewKey(passphrase string) bool {
 		return abandon("cannot replace vlt.age", err)
 	}
 
-	// The Store has not been returned yet, so nothing else reads s.keys.vault.
-	s.keys.vault, s.keys.retired, s.wrappedKey, s.rewritePending = newKey, s.keys.vault, wrapped, true
+	// The Store has not been returned yet, so nothing else reads its keys.
+	s.keys.upgradeTo(newKey)
+	s.wrappedKey, s.rewritePending = wrapped, true
 	s.log.Info("vault upgraded to a post-quantum key", "location", s.loc.String())
 	if err := s.writeFormatMarker(); err != nil {
 		s.log.Warn("cannot record the vault's format", "err", err)
@@ -400,14 +401,13 @@ func (s *Store) commitNewKey(passphrase string) bool {
 // since copies of vlt holding the key in vlt.age must read what this one
 // saves.
 func (s *Store) holdKeyCopy(passphrase string, data []byte) {
-	s.keys.undone, s.keys.undoneWhy = true, UndoneOtherPassphrase
 	s.opts.kdf()
 	next, err := crypto.UnwrapIdentity(passphrase, data)
 	if err != nil && !errors.Is(err, crypto.ErrWrongPassphrase) && !errors.Is(err, crypto.ErrWorkFactorTooHigh) {
 		// Empty, cut short or otherwise not a key under any passphrase (a
 		// write that fell back to create-then-write and was cut short): it
 		// holds no key, and upgradeKey replaces it.
-		s.keys.undone, s.damagedKeyCopy = false, data
+		s.damagedKeyCopy = data
 		s.log.Warn(keyCopyFile+" holds no readable key; it is replaced at the next upgrade", "err", err)
 		return
 	}
@@ -415,11 +415,12 @@ func (s *Store) holdKeyCopy(passphrase string, data []byte) {
 		if next != nil {
 			next.Zero()
 		}
+		s.keys.markUndone(UndoneOtherPassphrase, "")
 		s.log.Warn("an older copy of vlt undid the vault's upgrade, and "+keyCopyFile+" doesn't open with this passphrase",
 			"location", s.loc.String(), "err", err)
 		return
 	}
-	s.keys.pqKey, s.keys.undone = next, false
+	s.keys.holdKeyCopy(next)
 	retiredData, err := readOptional(s.fs, retiredFile)
 	if err != nil {
 		// Can't tell now; upgradeKey leaves it for a later unlock.
@@ -435,16 +436,16 @@ func (s *Store) holdKeyCopy(passphrase string, data []byte) {
 		// its key copy: no key it holds is readable with this one. The old
 		// key is the one in vlt.age, opened with this passphrase, and
 		// restoreUpgrade keeps it again.
-		s.keys.restoreKey, s.keys.rekeepRetired = data, true
+		s.keys.planRestore(data, true)
 		return
 	}
 	defer retired.Zero()
 	if same, err := sameKey(retired, s.keys.vault); err != nil || !same {
-		s.keys.undone, s.keys.undoneWhy = true, UndoneOtherKey
+		s.keys.markUndone(UndoneOtherKey, "")
 		s.log.Warn("vlt.age holds an X25519 key the vault's upgrade didn't replace; the upgrade is left alone", "location", s.loc.String())
 		return
 	}
-	s.keys.restoreKey = data
+	s.keys.planRestore(data, false)
 }
 
 // openKeyCopy opens a vault whose vlt.age (data) doesn't open with
@@ -477,7 +478,7 @@ func openKeyCopy(fsys vaultFS, loc Location, passphrase string, data []byte, log
 		// vlt.age is then the only file holding the old key, and secrets
 		// an older copy saved with it: it must not be replaced. Read what
 		// the new key reads; save nothing (seal).
-		s.keys.undone, s.keys.undoneWhy = true, UndoneNoRetiredKey
+		s.keys.markUndone(UndoneNoRetiredKey, "")
 		log.Warn("unlocked with the passphrase from before an older copy of vlt changed it, but "+retiredFile+" is missing or can't be read: only secrets on the new key can be read",
 			"location", loc.String())
 		return s
@@ -485,7 +486,7 @@ func openKeyCopy(fsys vaultFS, loc Location, passphrase string, data []byte, log
 	// vlt.age can't be opened with this passphrase, so which X25519 key
 	// it holds is assumed, not known: save nothing until it is replaced,
 	// and replace it only if the retired key reads every X25519 secret.
-	s.keys.vault, s.keys.pqKey, s.keys.restoreKey, s.keys.oldKeyUnverified = retired, next, keyCopy, true
+	s.keys.assumeOldKey(retired, keyCopy)
 	log.Warn("unlocked with the passphrase from before an older copy of vlt changed it and undid the vault's upgrade; the upgrade is put back, with this passphrase",
 		"location", loc.String())
 	return s
@@ -513,7 +514,7 @@ func (s *Store) restoreUpgrade(ctx context.Context) (bool, error) {
 			// vlt.age, which this Store can't open, may hold a key other
 			// than the retired one, with secrets on it: it must not be
 			// replaced.
-			s.keys.undone, s.keys.undoneWhy, s.keys.undoneBy = true, UndoneOtherKey, blocking
+			s.keys.markUndone(UndoneOtherKey, blocking)
 			s.log.Warn("vault key upgrade not put back: a secret on an X25519 key isn't on the key the upgrade replaced",
 				"location", s.loc.String(), "path", blocking)
 			return false, nil
@@ -540,12 +541,9 @@ func (s *Store) restoreUpgrade(ctx context.Context) (bool, error) {
 	if err := s.fs.WriteFileExclusive(keyCopyFile, s.keys.restoreKey); err != nil && !errors.Is(err, fs.ErrExist) {
 		s.log.Warn("cannot keep a copy of the vault key", "err", err)
 	}
-	// The Store has not been returned yet, so nothing else reads s.keys.vault.
-	if s.keys.pqKey != nil {
-		s.keys.vault, s.keys.retired, s.keys.pqKey = s.keys.pqKey, s.keys.vault, nil
-	}
-	s.wrappedKey, s.keys.restoreKey, s.keys.oldKeyUnverified = s.keys.restoreKey, nil, false
-	s.rewritePending = s.keys.retired != nil
+	// The Store has not been returned yet, so nothing else reads its keys.
+	s.wrappedKey = s.keys.restored()
+	s.rewritePending = s.keys.hasRetired()
 	s.log.Warn("an older copy of vlt had put the vault's previous key back after its upgrade; the post-quantum key is back", "location", s.loc.String())
 	if err := s.writeFormatMarker(); err != nil {
 		s.log.Warn("cannot record the vault's format", "err", err)
@@ -569,7 +567,7 @@ func (s *Store) moveKeyCopy(wrapped []byte) (bool, error) {
 	if _, err := s.fs.Stat(keyCopyFile); errors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}
-	if !s.keys.vault.PostQuantum() {
+	if !s.keys.postQuantum() {
 		return false, errUpgradeUnderway
 	}
 	err := s.fs.WriteFileAtomic(keyCopyFile, wrapped)

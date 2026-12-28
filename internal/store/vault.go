@@ -364,7 +364,7 @@ func open(ctx context.Context, fsys vaultFS, loc Location, passphrase string, lo
 		s.wrappedKey = data
 		switch {
 		case id.PostQuantum():
-			s.keys.retired = loadRetired(fsys, id, log)
+			s.keys.holdRetired(loadRetired(fsys, id, log))
 			s.rewritePending = format.Rewrite
 		default:
 			keyCopy, err := readOptional(fsys, keyCopyFile)
@@ -383,7 +383,7 @@ func open(ctx context.Context, fsys vaultFS, loc Location, passphrase string, lo
 			// vlt.json is missing or stale (lost, or not copied, or an
 			// upgrade stopped just after its commit); restore it. After an
 			// upgrade, a rewrite may be left to do.
-			s.rewritePending = s.rewritePending || s.keys.retired != nil
+			s.rewritePending = s.rewritePending || s.keys.hasRetired()
 			if err := s.writeFormatMarker(); err != nil {
 				s.ZeroKey()
 				return nil, fmt.Errorf("store.Open: %w", err)
@@ -603,7 +603,7 @@ func (s *Store) changePassphrase(ctx context.Context, oldPass, newPass string) e
 	// A claim left by an upgrade that stopped after its commit holds the
 	// vault key wrapped to the old passphrase; it must not outlive it.
 	s.removeStaleClaim()
-	if s.keys.vault.PostQuantum() {
+	if s.keys.postQuantum() {
 		// Nothing removes a key copy, and an upgrade starts only from an
 		// X25519 key, so none can appear after moveKeyCopy looked.
 		return nil
@@ -792,7 +792,7 @@ func readMarker(fsys vaultFS) (formatMarker, error) {
 // key: 3, or 2 for a legacy key that upgradeKey has yet to replace; and
 // whether an upgrade has secrets left to rewrite.
 func (s *Store) writeFormatMarker() error {
-	data, err := json.Marshal(formatMarker{Format: formatOf(s.keys.vault), Rewrite: s.rewritePending && s.keys.vault.PostQuantum()})
+	data, err := json.Marshal(formatMarker{Format: formatOf(s.keys.vault), Rewrite: s.rewritePending && s.keys.postQuantum()})
 	if err != nil {
 		return fmt.Errorf("marshal format marker: %w", err)
 	}
