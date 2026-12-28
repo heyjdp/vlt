@@ -22,7 +22,7 @@ func upgradedVault(t *testing.T) (string, *crypto.Identity) {
 	writeFormat2(t, dir, "a", "b")
 	oldKey := legacyKeyOf(t, dir)
 	s := openAt(t, dir)
-	if !s.id.PostQuantum() {
+	if !s.keys.vault.PostQuantum() {
 		t.Fatal("the vault was not upgraded")
 	}
 	if err := s.Create(context.Background(), &Secret{Version: 1, Type: TypePassword, Name: "c", Group: "work", Value: "pw-c"}); err != nil {
@@ -97,7 +97,7 @@ func TestOpen_RecoversAnUpgradeAnOlderCopyUndidWithTheSamePassphrase(t *testing.
 
 	s := openAt(t, dir)
 	assertReadable(t, s, "a", "b", "c")
-	if !s.id.PostQuantum() {
+	if !s.keys.vault.PostQuantum() {
 		t.Fatal("the vault key is not the post-quantum one")
 	}
 	if s.UpgradeReport().Undone() {
@@ -239,7 +239,7 @@ func TestOpen_AnUpgradeStoppedAfterKeepingItsKeysIsFinishedWithThatKey(t *testin
 	}
 
 	s := openAt(t, dir)
-	if mustPublicKey(t, s.id) != mustPublicKey(t, newKey) {
+	if mustPublicKey(t, s.keys.vault) != mustPublicKey(t, newKey) {
 		t.Fatal("the upgrade was not finished with the key it kept")
 	}
 	assertReadable(t, s, "a", "b")
@@ -261,7 +261,7 @@ func TestOpen_AnUndoneUpgradeWithAnotherOldKeyIsLeftAlone(t *testing.T) {
 	revert(t, dir, other, internalPass, true)
 
 	s := openAt(t, dir)
-	if s.id.PostQuantum() {
+	if s.keys.vault.PostQuantum() {
 		t.Fatal("the upgrade was recovered over a key it didn't replace")
 	}
 	if s.UpgradeReport().Reason != UndoneOtherKey {
@@ -376,7 +376,7 @@ func TestOpen_DoesntPutAnUpgradeBackOverAVltAgeThatChangedSinceUnlock(t *testing
 	if got := fileBytes(t, filepath.Join(dir, keyFile)); !bytes.Equal(got, theirs) {
 		t.Fatal("the upgrade was put back over the older copy's vlt.age")
 	}
-	if s.id.PostQuantum() {
+	if s.keys.vault.PostQuantum() {
 		t.Error("the Store holds the new key, which vlt.age doesn't")
 	}
 	assertReadable(t, s, "a", "b", "c")
@@ -439,7 +439,7 @@ func TestUpgrade_AKeySwapThatMayHaveFailedKeepsTheNewKeyForTheNextUnlock(t *test
 	dir := t.TempDir()
 	rels := writeFormat2(t, dir, "a")
 	s := openAt(t, dir, withFS(func(f vaultFS) vaultFS { return keySwapUncertain{f} }))
-	if s.id.PostQuantum() {
+	if s.keys.vault.PostQuantum() {
 		t.Fatal("the upgrade committed although vlt.age couldn't be replaced")
 	}
 	s.Close()
@@ -451,7 +451,7 @@ func TestUpgrade_AKeySwapThatMayHaveFailedKeepsTheNewKeyForTheNextUnlock(t *test
 	defer kept.Zero()
 
 	again := openAt(t, dir)
-	if mustPublicKey(t, again.id) != mustPublicKey(t, kept) {
+	if mustPublicKey(t, again.keys.vault) != mustPublicKey(t, kept) {
 		t.Error("the next unlock didn't finish the upgrade with the key it kept")
 	}
 	assertReadable(t, again, "a")
@@ -469,7 +469,7 @@ func TestUpgrade_AKeySwapThatFailedLeavesItsKeyCopyAndBlocksAPassphraseChangeUnt
 	writeFormat2(t, dir, "a")
 	var failed atomic.Bool
 	s := openAt(t, dir, withFS(func(f vaultFS) vaultFS { return keySwapFailsOnce{vaultFS: f, failed: &failed} }))
-	if s.id.PostQuantum() {
+	if s.keys.vault.PostQuantum() {
 		t.Fatal("the upgrade committed although vlt.age couldn't be replaced")
 	}
 	if err := s.ChangePassphrase(context.Background(), internalPass, "a-new-passphrase"); ChangeOf(err) != Unchanged || !errors.Is(err, errUpgradeUnderway) {
@@ -479,7 +479,7 @@ func TestUpgrade_AKeySwapThatFailedLeavesItsKeyCopyAndBlocksAPassphraseChangeUnt
 	<-s.Closed()
 
 	again := openAt(t, dir)
-	if !again.id.PostQuantum() {
+	if !again.keys.vault.PostQuantum() {
 		t.Fatal("the next unlock didn't finish the upgrade")
 	}
 	if err := again.ChangePassphrase(context.Background(), internalPass, "a-new-passphrase"); err != nil {

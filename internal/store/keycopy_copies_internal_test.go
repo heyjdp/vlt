@@ -53,14 +53,14 @@ func TestUpgrade_AnAbandonedCommitKeepsTheKeyCopyAnotherCopyPutInVltAge(t *testi
 				t.Errorf("the other copy's Open: %v", err)
 				return
 			}
-			if !x.id.PostQuantum() {
+			if !x.keys.vault.PostQuantum() {
 				t.Error("the other copy didn't put B's key in vlt.age; the scenario needs it to")
 			}
 			x.Close()
 			<-x.Closed()
 		}}
 	}))
-	if b.id.PostQuantum() {
+	if b.keys.vault.PostQuantum() {
 		t.Fatal("B committed; the scenario needs it to abandon")
 	}
 	b.Close()
@@ -144,14 +144,14 @@ func TestChangePassphrase_OnTheOldKeyNeverReturnsNilOverAnUpgradeCommittedMeanwh
 				t.Errorf("the other copy's Open: %v", err)
 				return
 			}
-			if !b.id.PostQuantum() {
+			if !b.keys.vault.PostQuantum() {
 				t.Error("the other copy didn't upgrade; the scenario needs it to")
 			}
 			b.Close()
 			<-b.Closed()
 		}}
 	}))
-	if a.id.PostQuantum() {
+	if a.keys.vault.PostQuantum() {
 		t.Fatal("A upgraded; the scenario needs it on the X25519 key")
 	}
 

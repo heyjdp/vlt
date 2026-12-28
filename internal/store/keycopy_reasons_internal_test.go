@@ -18,7 +18,7 @@ import (
 // claim, which would stop older copies unlocking meanwhile). A later unlock
 // that reads the file puts the upgrade back. (Mutants: holdKeyCopy's read
 // error falling through to the lost-file path; upgradeKey without its
-// `case s.pqKey != nil`.)
+// `case s.keys.pqKey != nil`.)
 func TestOpen_AnUnreadableRetiredKeyLeavesTheUpgradeForALaterUnlock(t *testing.T) {
 	t.Parallel()
 	dir, oldKey := upgradedVault(t)
@@ -36,7 +36,7 @@ func TestOpen_AnUnreadableRetiredKeyLeavesTheUpgradeForALaterUnlock(t *testing.T
 	if tries.Load() == 0 {
 		t.Fatal("setup: vlt.retired.age was never read")
 	}
-	if s.id.PostQuantum() {
+	if s.keys.vault.PostQuantum() {
 		t.Error("the upgrade was put back although vlt.retired.age couldn't be read")
 	}
 	// Every secret reads (with both keys), so nothing is to be reported:
@@ -65,8 +65,8 @@ func TestOpen_AnUnreadableRetiredKeyLeavesTheUpgradeForALaterUnlock(t *testing.T
 	}
 
 	again := openAt(t, dir)
-	if !again.id.PostQuantum() || again.UpgradeReport().Undone() {
-		t.Errorf("the next unlock: upgrade put back %v, reported undone %v; want it put back", again.id.PostQuantum(), again.UpgradeReport().Undone())
+	if !again.keys.vault.PostQuantum() || again.UpgradeReport().Undone() {
+		t.Errorf("the next unlock: upgrade put back %v, reported undone %v; want it put back", again.keys.vault.PostQuantum(), again.UpgradeReport().Undone())
 	}
 	assertReadable(t, again, "a", "b", "c")
 	assertRetiredHolds(t, dir, oldKey)
@@ -75,7 +75,7 @@ func TestOpen_AnUnreadableRetiredKeyLeavesTheUpgradeForALaterUnlock(t *testing.T
 // openKeyCopy's Store that won't put the upgrade back because a secret is
 // on another X25519 key reports why: UndoneOtherKey, as BlockedBy
 // says, not NotUndone while Undone is true. (Mutant: restoreUpgrade
-// setting s.undone and s.undoneBy but not s.undoneWhy.)
+// setting s.keys.undone and s.keys.undoneBy but not s.keys.undoneWhy.)
 func TestUpgradeReport_ReasonIsOtherKeyWhenASecretBlocksPuttingTheUpgradeBack(t *testing.T) {
 	t.Parallel()
 	dir, _ := withForeignSecret(t, "their-new-passphrase")
@@ -116,14 +116,14 @@ func TestUpgrade_AnUpgradeThatCantKeepTheOldKeyKeepsItsKeyCopyForAnotherCopyThat
 				t.Errorf("the other copy's Open: %v", err)
 				return
 			}
-			if !x.id.PostQuantum() {
+			if !x.keys.vault.PostQuantum() {
 				t.Error("setup: the other copy didn't put B's key in vlt.age")
 			}
 			x.Close()
 			<-x.Closed()
 		}}
 	}))
-	if b.id.PostQuantum() {
+	if b.keys.vault.PostQuantum() {
 		t.Fatal("setup: B committed; the scenario needs it to abandon")
 	}
 	b.Close()

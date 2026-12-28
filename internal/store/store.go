@@ -62,7 +62,10 @@ func (e *ExistsError) Unwrap() []error {
 type Store struct {
 	fs  vaultFS
 	loc Location
-	id  *crypto.Identity
+	// keys is the vault key with the keys a format upgrade keeps beside it,
+	// and whether an older copy undid the upgrade (see keyset.go). It is
+	// set while the Store is opened and fixed once it is returned.
+	keys keySet
 	// wrappedKey is vlt.age as this Store read or last wrote it, which an
 	// upgrade checks is still there before replacing it.
 	wrappedKey []byte
@@ -72,42 +75,10 @@ type Store struct {
 	// migrated records that this Store finished a format-1 migration, after
 	// which upgradeKey waits for the next unlock.
 	migrated bool
-	// retired, if set, is the vault's previous, X25519 key, which a format
-	// upgrade replaced and keeps (see migrate.go): it reads files still
-	// encrypted to it. Nothing is encrypted to it.
-	retired *crypto.Identity
-	// pqKey, if set, is an upgrade's post-quantum key, read from
-	// vlt.keycopy.age, while vlt.age holds an X25519 key: it
-	// reads files encrypted to it, and nothing is encrypted to it until
-	// restoreKey is written back to vlt.age.
-	pqKey *crypto.Identity
-	// restoreKey is vlt.keycopy.age, which upgradeKey writes back to
-	// vlt.age once it holds the lock, when an older copy of vlt put the old
-	// key back after the upgrade's commit.
-	restoreKey []byte
-	// undone records that vlt.age holds an X25519 key again after an
-	// upgrade, and this Store can't put the upgrade's key back (ErrUpgradeUndone).
-	// It is set only together with undoneWhy; clearing it leaves undoneWhy
-	// and undoneBy as they were, and UpgradeReport ignores them then.
-	undone bool
-	// undoneBy is the secret file that stopped an upgrade being put back
-	// (see UpgradeReport.BlockedBy).
-	undoneBy string
 	// damagedKeyCopy is a vlt.keycopy.age that holds no readable key, which
 	// upgradeKey replaces (see holdKeyCopy).
 	damagedKeyCopy []byte
-	// undoneWhy says why the upgrade is undone, while undone is set.
-	undoneWhy UndoneReason
-	// oldKeyUnverified records that the X25519 key this Store holds as
-	// s.id is the retired one, assumed to be the one in vlt.age, which this
-	// Store couldn't open (openKeyCopy): it saves nothing until the upgrade
-	// is put back.
-	oldKeyUnverified bool
-	// rekeepRetired records that vlt.retired.age is missing, damaged or
-	// left by an earlier attempt, and restoreUpgrade writes it again from
-	// the key in vlt.age.
-	rekeepRetired bool
-	log           *slog.Logger
+	log            *slog.Logger
 
 	opts options
 
@@ -134,7 +105,7 @@ func newStore(id *crypto.Identity, fsys vaultFS, loc Location, log *slog.Logger,
 	return &Store{
 		fs:     fsys,
 		loc:    loc,
-		id:     id,
+		keys:   keySet{vault: id},
 		log:    log,
 		opts:   o,
 		closed: make(chan struct{}),
@@ -233,10 +204,10 @@ func (s *Store) Update(ctx context.Context, secret *Secret) error {
 // seal sets the secret's group label, stamps its timestamps, and returns its
 // ciphertext. The caller has already validated and trimmed the name.
 func (s *Store) seal(secret *Secret) ([]byte, error) {
-	if s.restoreKey != nil && s.oldKeyUnverified {
+	if s.keys.restoreKey != nil && s.keys.oldKeyUnverified {
 		return nil, errRestorePending
 	}
-	if s.undone && s.id.PostQuantum() {
+	if s.keys.undone && s.keys.vault.PostQuantum() {
 		// vlt.age holds an X25519 key this Store doesn't have: copies
 		// holding it couldn't read what this one saved.
 		return nil, ErrUpgradeUndone
@@ -254,7 +225,7 @@ func (s *Store) seal(secret *Secret) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("marshal: %w", err)
 	}
-	ciphertext, err := crypto.Encrypt(s.id, plaintext)
+	ciphertext, err := crypto.Encrypt(s.keys.vault, plaintext)
 	crypto.Wipe(plaintext)
 	if err != nil {
 		return nil, fmt.Errorf("encrypt: %w", err)
@@ -476,21 +447,21 @@ func (s *Store) openSecret(file string, ciphertext []byte) (*Secret, error) {
 func (s *Store) decrypt(ciphertext []byte) ([]byte, error) {
 	to := crypto.RecipientsOf(ciphertext)
 	switch {
-	case to.X25519 && s.id.PostQuantum():
+	case to.X25519 && s.keys.vault.PostQuantum():
 		switch {
-		case s.retired != nil:
-		case s.undone:
+		case s.keys.retired != nil:
+		case s.keys.undone:
 			return nil, ErrUpgradeUndone
 		default:
 			return nil, errNoRetiredKey
 		}
-		return crypto.Decrypt(s.retired, ciphertext)
-	case s.pqKey != nil && to.PostQuantum:
-		return crypto.Decrypt(s.pqKey, ciphertext)
-	case s.undone && !s.id.PostQuantum() && to.PostQuantum:
+		return crypto.Decrypt(s.keys.retired, ciphertext)
+	case s.keys.pqKey != nil && to.PostQuantum:
+		return crypto.Decrypt(s.keys.pqKey, ciphertext)
+	case s.keys.undone && !s.keys.vault.PostQuantum() && to.PostQuantum:
 		return nil, ErrUpgradeUndone
 	}
-	return crypto.Decrypt(s.id, ciphertext)
+	return crypto.Decrypt(s.keys.vault, ciphertext)
 }
 
 // ErrUpgradeUndone is returned for a secret this Store can't read because

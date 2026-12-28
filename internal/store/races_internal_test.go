@@ -32,7 +32,7 @@ func (f afterWrite) WriteFileAtomic(name string, data []byte) error {
 // wrappedBefore.
 func assertNotUpgraded(t *testing.T, s *Store, dir string, wrappedBefore []byte) {
 	t.Helper()
-	if s.id.PostQuantum() {
+	if s.keys.vault.PostQuantum() {
 		t.Error("the upgrade committed although the vault changed under it")
 	}
 	if !bytes.Equal(wrappedBefore, fileBytes(t, filepath.Join(dir, keyFile))) {

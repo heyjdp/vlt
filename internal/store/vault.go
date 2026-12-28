@@ -364,7 +364,7 @@ func open(ctx context.Context, fsys vaultFS, loc Location, passphrase string, lo
 		s.wrappedKey = data
 		switch {
 		case id.PostQuantum():
-			s.retired = loadRetired(fsys, id, log)
+			s.keys.retired = loadRetired(fsys, id, log)
 			s.rewritePending = format.Rewrite
 		default:
 			keyCopy, err := readOptional(fsys, keyCopyFile)
@@ -383,7 +383,7 @@ func open(ctx context.Context, fsys vaultFS, loc Location, passphrase string, lo
 			// vlt.json is missing or stale (lost, or not copied, or an
 			// upgrade stopped just after its commit); restore it. After an
 			// upgrade, a rewrite may be left to do.
-			s.rewritePending = s.rewritePending || s.retired != nil
+			s.rewritePending = s.rewritePending || s.keys.retired != nil
 			if err := s.writeFormatMarker(); err != nil {
 				s.ZeroKey()
 				return nil, fmt.Errorf("store.Open: %w", err)
@@ -559,9 +559,9 @@ func (s *Store) ChangePassphrase(ctx context.Context, oldPass, newPass string) e
 // is ErrClosed.
 func (s *Store) changePassphrase(ctx context.Context, oldPass, newPass string) error {
 	switch {
-	case s.undone:
+	case s.keys.undone:
 		return ErrUpgradeUndone
-	case s.restoreKey != nil:
+	case s.keys.restoreKey != nil:
 		return errRestorePending
 	}
 	data, err := s.fs.ReadFile(keyFile)
@@ -575,7 +575,7 @@ func (s *Store) changePassphrase(ctx context.Context, oldPass, newPass string) e
 	}
 	defer current.Zero()
 
-	same, err := sameKey(current, s.id)
+	same, err := sameKey(current, s.keys.vault)
 	if err != nil {
 		return closedIfZeroed(err)
 	}
@@ -583,7 +583,7 @@ func (s *Store) changePassphrase(ctx context.Context, oldPass, newPass string) e
 		return errors.New("vlt.age does not hold this vault's key")
 	}
 
-	wrapped, err := s.opts.wrap(newPass, s.id)
+	wrapped, err := s.opts.wrap(newPass, s.keys.vault)
 	if err != nil {
 		return closedIfZeroed(err)
 	}
@@ -606,7 +606,7 @@ func (s *Store) changePassphrase(ctx context.Context, oldPass, newPass string) e
 	// A claim left by an upgrade that stopped after its commit holds the
 	// vault key wrapped to the old passphrase; it must not outlive it.
 	s.removeStaleClaim()
-	if s.id.PostQuantum() {
+	if s.keys.vault.PostQuantum() {
 		// Nothing removes a key copy, and an upgrade starts only from an
 		// X25519 key, so none can appear after moveKeyCopy looked.
 		return nil
@@ -631,7 +631,7 @@ var ErrUpgradedMeanwhile = errors.New("another copy of vlt may have upgraded the
 
 // errRestorePending refuses a passphrase change, and a save that would use
 // a key vlt.age doesn't hold, while an upgrade's key is still to be written
-// back to vlt.age (see Store.restoreKey).
+// back to vlt.age (see Store.keys.restoreKey).
 var errRestorePending = errors.New("the vault's upgrade to a post-quantum key isn't finished; quit older copies of vlt, lock the vault, unlock it again and try again")
 
 // errKeyFileChanged refuses a passphrase change when vlt.age changed while
@@ -651,8 +651,8 @@ func closedIfZeroed(err error) error {
 // storage: the Store can no longer read or write secrets. Close is still
 // needed to release the lock file and the connection.
 func (s *Store) ZeroKey() {
-	s.id.Zero()
-	for _, key := range []*crypto.Identity{s.retired, s.pqKey} {
+	s.keys.vault.Zero()
+	for _, key := range []*crypto.Identity{s.keys.retired, s.keys.pqKey} {
 		if key != nil {
 			key.Zero()
 		}
@@ -739,8 +739,8 @@ func (r UpgradeReport) Undone() bool {
 // s was opened.
 func (s *Store) UpgradeReport() UpgradeReport {
 	r := UpgradeReport{Skipped: slices.Clone(s.skipped)}
-	if s.undone {
-		r.Reason, r.BlockedBy = s.undoneWhy, s.undoneBy
+	if s.keys.undone {
+		r.Reason, r.BlockedBy = s.keys.undoneWhy, s.keys.undoneBy
 		if r.Reason == NotUndone {
 			// Undone without a recorded reason: report it, with the
 			// advice for the most likely one, rather than hide it.
@@ -807,7 +807,7 @@ func readMarker(fsys vaultFS) (formatMarker, error) {
 // key: 3, or 2 for a legacy key that upgradeKey has yet to replace; and
 // whether an upgrade has secrets left to rewrite.
 func (s *Store) writeFormatMarker() error {
-	data, err := json.Marshal(formatMarker{Format: formatOf(s.id), Rewrite: s.rewritePending && s.id.PostQuantum()})
+	data, err := json.Marshal(formatMarker{Format: formatOf(s.keys.vault), Rewrite: s.rewritePending && s.keys.vault.PostQuantum()})
 	if err != nil {
 		return fmt.Errorf("marshal format marker: %w", err)
 	}
