@@ -509,7 +509,7 @@ internal/
 │   ├── store.go
 │   └── store_test.go          # Integration — uses t.TempDir()
 └── testutil/
-    └── fixtures.go            # Shared fakes, builders, helpers
+    └── fixtures.go            # Shared builders and helpers (fakes live beside their tests)
 ```
 
 ## 4.2 Writing Good Tests
@@ -577,7 +577,7 @@ Use `fyne.io/fyne/v2/test` for headless GUI tests (no display required). Widget 
 - Avoid `gomock` for most cases — a hand-written fake is clearer and more refactor-stable.
 
 ```go
-// testutil/fixtures.go — a fake store, not a mock
+// Illustrative fake store, not a mock (vlt's fakes, e.g. fakeClock, live in internal/ui/helpers_test.go)
 type FakeStore struct {
     secrets map[string]*store.Secret
     Calls   []string
@@ -609,7 +609,7 @@ go test ./internal/store/... -run TestStore_Get
 go test -coverprofile=coverage.out ./...
 go tool cover -html=coverage.out   # open in browser
 
-# Run benchmarks
+# Run benchmarks (none exist yet; `make bench` runs the same)
 go test -bench=. -benchmem ./internal/crypto/...
 
 # Verbose output
@@ -680,7 +680,7 @@ Or simply: `make check`
 - [ ] Nesting depth ≤3 (use early returns to flatten).
 - [ ] Names are descriptive and unambiguous. Avoid single-letter names outside short loops.
 - [ ] No commented-out code.
-- [ ] `t.Parallel()` in every test except those that use fyne/test's app or change process state (HOME, env) — see `internal/ui/helpers_test.go`.
+- [ ] `t.Parallel()` in every new test except those that use fyne/test's app or change process state (HOME, PATH, env, a dependency's package variables) — see `internal/ui/helpers_test.go` and `internal/ui/style_test.go`.
 
 ## 5.3 CI Pipeline
 
@@ -724,7 +724,7 @@ Embed version at build time:
 // cmd/vlt/main.go
 var version = "dev" // overridden by ldflags
 
-// Makefile: LDFLAGS sets -X main.version=$(VERSION), from `git describe --tags --match 'v[0-9]*'`
+// Makefile: LDFLAGS sets -X main.version=$(VERSION), from `git describe --tags --match 'v[0-9]*' --always --dirty` (or `dev`)
 ```
 
 ## 6.2 Changelog
@@ -768,7 +768,7 @@ Follow README.md → *Releasing*. v* tags are permanent (repository ruleset): ne
 - [ ] `crypto/rand` used for all security-relevant random values
 - [ ] `time.Now().UTC()` used everywhere — never bare `time.Now()`
 - [ ] `slog` used for all logging — never `fmt.Println` in committed code
-- [ ] `t.Parallel()` in every test that doesn't use fyne/test's app or change process state
+- [ ] `t.Parallel()` in every new test that doesn't use fyne/test's app or change process state
 - [ ] Table-driven tests for functions with multiple input cases
 - [ ] `golangci-lint` passes with no suppressions that aren't documented
 - [ ] `govulncheck` passes in CI

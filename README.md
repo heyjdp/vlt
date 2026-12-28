@@ -296,7 +296,7 @@ The test suite covers:
   - *Memory hygiene*: passphrase entries cleared on read; lock empties secrets, blanks forms and wipes a pending export
   - *End-to-end flows through the real dialogs*: delete confirmation (Yes and No), import with group selection and replace (Yes and No), an import refused over a differently named secret or a file that can't be read, passphrase change then re-unlock, switch vault, *Browse…* in Settings, export to a file (file choosers scripted)
 
-Crypto, store, totp and update tests run in parallel (`t.Parallel()`). Most ui tests run serially, because `fyne/test` replaces the process-global current app. Every test uses `t.TempDir()` for filesystem isolation, and CI runs the whole suite under the race detector, in a random order (`-shuffle=on`), on Linux, macOS and Windows. Tests that need Unix file modes, symlinks, folder permissions that bind the current user, or a shell script standing in for `ssh` skip on Windows (or as root) and say why.
+Crypto, totp and update tests, and most store tests, run in parallel (`t.Parallel()`); the SFTP store tests mostly run serially. Most ui tests run serially, because `fyne/test` replaces the process-global current app. Every test uses `t.TempDir()` for filesystem isolation, and CI runs the whole suite under the race detector, in a random order (`-shuffle=on`), on Linux, macOS and Windows. Tests that need Unix file modes, symlinks, folder permissions that bind the current user, or a shell script standing in for `ssh` skip on Windows (or as root) and say why.
 
 ## Linting and Static Analysis
 
